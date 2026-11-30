@@ -1,5 +1,6 @@
 import json
 import re
+import subprocess
 import time
 from decimal import Decimal
 import websocket
@@ -32,6 +33,10 @@ for _ in range(100):
             m = re.match(r'^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$', s)
             if not m or 12 + int(m[3] or 0) - len(m[2] or '') < 0: invalid.append('price_precision')
         print('::notice title=Chart data shape::invalid=%s close_type=%s first_close=%s last_close=%s' % (','.join(sorted(set(invalid))) or 'none', type(c[0].get('close')).__name__, c[0].get('close'), c[-1].get('close')))
+    if isinstance(c, list):
+        js = "const s=require('./docs/strategy.js');let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{const c=s.completedCandles(JSON.parse(d),Math.floor(Date.now()/1000)); console.log('completed='+c.length+' signals='+s.findSignals(c).length)})"
+        r = subprocess.run(['node', '-e', js], input=json.dumps(c), text=True, capture_output=True)
+        print('::notice title=Browser replay calculation::result=%s %s' % (r.returncode, r.stdout.strip()))
     break
 else:
     print('::notice title=Chart diagnostic::no candle response')

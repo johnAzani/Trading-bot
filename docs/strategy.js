@@ -22,14 +22,20 @@ function scaledPrice(value) {
 
 function completedCandles(input, now) {
   if (!Array.isArray(input)) throw new Error('Invalid candles');
-  let previous = -1;
+  let previous = -1, breakBefore = false;
   const result = [];
   for (const candle of input) {
-    if (!candle || !Number.isSafeInteger(candle.epoch) || candle.epoch < 0 || candle.epoch % STRATEGY_PERIOD || candle.epoch <= previous) throw new Error('Invalid candle time');
+    if (!candle || !Number.isSafeInteger(candle.epoch) || candle.epoch < 0 || candle.epoch <= previous) throw new Error('Invalid candle time');
+    previous = candle.epoch;
+    // Deriv can return an off-grid partial candle at a market opening. It is
+    // not usable for this strategy: skip it and break continuity explicitly.
+    if (candle.epoch % STRATEGY_PERIOD) { breakBefore = true; continue; }
     const close = scaledPrice(candle.close);
     if (close === null) throw new Error('Invalid candle price');
-    previous = candle.epoch;
-    if (candle.epoch + STRATEGY_PERIOD <= now) result.push({epoch: candle.epoch, close, price: Number(candle.close)});
+    if (candle.epoch + STRATEGY_PERIOD <= now) {
+      result.push({epoch: candle.epoch, close, price: Number(candle.close), breakBefore});
+      breakBefore = false;
+    }
   }
   return result;
 }
@@ -38,7 +44,7 @@ function findSignals(candles) {
   const signals = [];
   for (let i = STRATEGY_SLOW; i < candles.length; i++) {
     const window = candles.slice(i - STRATEGY_SLOW, i + 1);
-    if (window.some((c, j) => j && c.epoch - window[j - 1].epoch !== STRATEGY_PERIOD)) continue;
+    if (window.some((c, j) => j && (c.breakBefore || c.epoch - window[j - 1].epoch !== STRATEGY_PERIOD))) continue;
     const diff = end => {
       let fast = 0n, slow = 0n;
       for (let j = end - STRATEGY_SLOW + 1; j <= end; j++) slow += candles[j].close;
@@ -51,7 +57,7 @@ function findSignals(candles) {
     if (before >= 0n && after < 0n) direction = 'PUT';
     if (!direction) continue;
     const next = candles[i + 1];
-    const comparison = !next || next.epoch !== candles[i].epoch + STRATEGY_PERIOD ? null
+    const comparison = !next || next.breakBefore || next.epoch !== candles[i].epoch + STRATEGY_PERIOD ? null
       : next.close > candles[i].close ? 'Higher' : next.close < candles[i].close ? 'Lower' : 'Unchanged';
     signals.push({epoch: candles[i].epoch, time: candles[i].epoch + STRATEGY_PERIOD, price: candles[i].price, direction, comparison, nextPrice: comparison ? next.price : null});
   }
@@ -66,7 +72,7 @@ function strategyGeometry(candles) {
   const locate = c => ({x: (c.epoch - start) / duration * 800, y: 230 - (c.price - low + pad) / (high - low + 2 * pad) * 195});
   const line = candles.map((c, i) => {
     const p = locate(c);
-    return `${!i || c.epoch - candles[i - 1].epoch !== STRATEGY_PERIOD ? 'M' : 'L'}${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
+    return `${!i || c.breakBefore || c.epoch - candles[i - 1].epoch !== STRATEGY_PERIOD ? 'M' : 'L'}${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
   }).join(' ');
   return {line, locate, high: high + pad, low: low - pad};
 }
@@ -99,7 +105,7 @@ if (typeof document !== 'undefined') {
     el('strategy-latest').textContent = `${last.price.toFixed(5)} · ${utc(lastCloseTime)}`;
     // Only label the latest candle if its entire 21-candle window is usable.
     const recent = candles.slice(-(STRATEGY_SLOW + 1));
-    const enough = recent.length === STRATEGY_SLOW + 1 && recent.every((c, i) => !i || c.epoch - recent[i - 1].epoch === STRATEGY_PERIOD);
+    const enough = recent.length === STRATEGY_SLOW + 1 && recent.every((c, i) => !i || (!c.breakBefore && c.epoch - recent[i - 1].epoch === STRATEGY_PERIOD));
     const latestSignal = allSignals.find(signal => signal.epoch === last.epoch);
     el('strategy-signal').textContent = !enough ? 'Insufficient continuous data' : latestSignal ? `${latestSignal.direction} · hypothetical` : 'No crossover';
     const geometry = strategyGeometry(shown);

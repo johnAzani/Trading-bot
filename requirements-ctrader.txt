@@ -1,0 +1,2 @@
+# Optional dependency for the read-only cTrader demo connection check.
+websocket-client>=1.8,<2

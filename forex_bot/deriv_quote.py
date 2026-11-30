@@ -11,6 +11,9 @@ from decimal import Decimal, InvalidOperation
 from .deriv_account import demo_accounts
 from .deriv_demo import STAKE, demo_socket_url, get_demo_socket_url, request, validate_account
 
+# Quote samples only, not the strategy's five-minute contract duration.
+EXAMPLE_DURATION_MINUTES = 15
+
 
 # Only fixed messages and codes are printed. Never print broker responses or exceptions.
 DIAGNOSTICS = {
@@ -44,6 +47,7 @@ REASONS = {
     'offerings': 'Deriv reported an offerings validation error; the exact reason is not known.',
     'quotes': 'Deriv reported that real-time quotes are unavailable.',
     'currency': 'Deriv reported a currency validation error.',
+    'duration': 'Deriv identified duration as the invalid field; contract availability may differ by account.',
     'network': 'The connection failed while requesting the quote.',
     'malformed': 'The quote response had an unexpected format.',
     'unmatched': 'No matching quote response was received.',
@@ -66,6 +70,9 @@ def rejection_reason(error: object) -> str:
         return 'rejected'
     # Prefer a known specific subcode over the often generic top-level code.
     subcode, code = error.get('subcode'), error.get('code')
+    details = error.get('details')
+    if isinstance(details, dict) and details.get('field') == 'duration' and code in ('ContractBuyValidationError', 'InputValidationFailed', 'ValidationError'):
+        return 'duration'
     for value in (subcode, code):
         if isinstance(value, str) and value in ERROR_CODES:
             return ERROR_CODES[value]
@@ -134,7 +141,7 @@ def inspect_quotes(ws, account_id: str, clock=time.time) -> list[tuple[str, Deci
     for req_id, direction, request_code, price_code, time_code in (
             (10, 'CALL', 'Q7', 'Q8', 'Q9'), (11, 'PUT', 'Q10', 'Q11', 'Q12')):
         proposal = proposal_request(ws, {'proposal': 1, 'amount': 1, 'basis': 'stake',
-                                        'contract_type': direction, 'currency': 'USD', 'duration': 5,
+                                        'contract_type': direction, 'currency': 'USD', 'duration': EXAMPLE_DURATION_MINUTES,
                                         'duration_unit': 'm', 'underlying_symbol': 'frxEURUSD'},
                                    req_id, request_code)
         try:
@@ -165,6 +172,7 @@ def main() -> int:
     except ImportError:
         print('The demo connection dependency is missing.', file=sys.stderr)
         return 2
+    print('Read-only 15-minute EUR/USD example quotes; not the five-minute trading strategy. No orders will be sent.')
     stage = 'Q1'
     try:
         accounts = demo_accounts(app_id, token)
@@ -192,7 +200,8 @@ def main() -> int:
         # Do not print account identifiers, session URLs, server bodies or tokens.
         print(f'{stage}: {DIAGNOSTICS[stage]} No orders were sent.', file=sys.stderr)
         return 2
-    print('Demo EUR/USD five-minute options, $1 virtual stake, read-only quote snapshots:')
+    print('Demo EUR/USD 15-minute options, $1 virtual stake, read-only example quote snapshots:')
+    print('These are examples, not strategy signals. The demo trading strategy still requests five-minute contracts.')
     for direction, ask, payout, timestamp in quotes:
         when = datetime.fromtimestamp(timestamp, timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')
         print(f'{direction}: quoted cost {ask} USD; quoted potential payout {payout} USD; market timestamp {when}.')

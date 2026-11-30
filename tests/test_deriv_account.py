@@ -1,0 +1,44 @@
+import io
+import json
+import unittest
+from forex_bot.deriv_account import ACCOUNTS_URL, AccountError, NoRedirect, demo_accounts
+
+
+class FakeOpener:
+    def __init__(self, payload):
+        self.payload = payload
+        self.requests = []
+    def open(self, request, timeout):
+        self.requests.append(request)
+        return io.BytesIO(json.dumps(self.payload).encode())
+
+
+class DerivAccountTests(unittest.TestCase):
+    def test_filters_real_and_inactive_accounts_and_get_only(self):
+        opener = FakeOpener({'data': [
+            {'account_id': 'D1', 'account_type': 'demo', 'status': 'active', 'balance': 10000, 'currency': 'USD'},
+            {'account_id': 'R1', 'account_type': 'real', 'status': 'active', 'balance': 50, 'currency': 'USD'},
+            {'account_id': 'D2', 'account_type': 'demo', 'status': 'inactive', 'balance': 5, 'currency': 'USD'}]})
+        self.assertEqual(demo_accounts('app', 'secret', opener), [{'account_id': 'D1', 'currency': 'USD', 'balance': 10000}])
+        self.assertEqual(opener.requests[0].get_method(), 'GET')
+        self.assertEqual(opener.requests[0].full_url, ACCOUNTS_URL)
+        self.assertEqual(opener.requests[0].get_header('Authorization'), 'Bearer secret')
+
+    def test_reject_missing_demo(self):
+        with self.assertRaises(AccountError):
+            demo_accounts('app', 'secret', FakeOpener({'data': [{'account_type': 'real'}]}))
+
+    def test_no_secret_in_exception(self):
+        class Broken:
+            def open(self, request, timeout):
+                raise OSError('secret')
+        with self.assertRaises(AccountError) as error:
+            demo_accounts('app', 'secret', Broken())
+        self.assertNotIn('secret', str(error.exception))
+
+    def test_redirects_not_followed(self):
+        self.assertIsNone(NoRedirect().redirect_request(None, None, 302, '', {}, 'https://evil.example'))
+
+
+if __name__ == '__main__':
+    unittest.main()

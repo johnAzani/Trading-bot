@@ -31,7 +31,7 @@ for i, (name, payload) in enumerate(requests, 1):
             results[name] = {'error':response['error']}
         elif 'proposal' in response:
             p=response['proposal']
-            results[name] = {'status':'quoted','ask_price':p.get('ask_price'),'payout':p.get('payout'), 'spot_time_present':'spot_time' in p}
+            results[name] = {'status':'quoted','ask_price':p.get('ask_price'),'payout':p.get('payout'), 'spot_time_present':'spot_time' in p, 'longcode':p.get('longcode')}
         elif 'contracts_for' in response:
             contracts=response['contracts_for'].get('available',[])
             fields=('contract_type','contract_category','expiry_type','min_contract_duration','max_contract_duration','barriers')

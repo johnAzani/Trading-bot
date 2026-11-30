@@ -25,6 +25,25 @@ class DerivAccountTests(unittest.TestCase):
         self.assertEqual(opener.requests[0].full_url, ACCOUNTS_URL)
         self.assertEqual(opener.requests[0].get_header('Authorization'), 'Bearer secret')
 
+    def test_decimal_string_balance(self):
+        opener = FakeOpener({'data': [{'account_id': 'D1', 'account_type': 'demo', 'status': 'active',
+                                      'balance': '10000.00', 'currency': 'USD'}]})
+        self.assertEqual(demo_accounts('app', 'secret', opener)[0]['balance'], 10000.0)
+
+    def test_reject_invalid_balance(self):
+        for value in (True, None, '', 'NaN', 'inf', '1e1000', '12junk', float('inf')):
+            with self.subTest(value=value):
+                opener = FakeOpener({'data': [{'account_id': 'D1', 'account_type': 'demo', 'status': 'active',
+                                              'balance': value, 'currency': 'USD'}]})
+                with self.assertRaises(AccountError) as caught:
+                    demo_accounts('app', 'secret', opener)
+                self.assertEqual(caught.exception.code, 'invalid_balance')
+
+    def test_invalid_envelope_classification(self):
+        with self.assertRaises(AccountError) as caught:
+            demo_accounts('app', 'secret', FakeOpener({'data': {}}))
+        self.assertEqual(caught.exception.code, 'invalid_envelope')
+
     def test_reject_missing_demo(self):
         with self.assertRaises(AccountError):
             demo_accounts('app', 'secret', FakeOpener({'data': [{'account_type': 'real'}]}))

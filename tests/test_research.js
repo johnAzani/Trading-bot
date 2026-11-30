@@ -23,6 +23,10 @@ test('analyzes completed candles without future results and accounts for missing
   assert.equal(r.totals.unavailable, 1);
   assert.equal(r.lastClose, b.end);
   assert.equal(r.unobserved, 7*288 - 21);
+  assert.equal(r.startMissingSlots, 7*288 - 21);
+  assert.equal(r.endMissingSlots, 0);
+  assert.equal(r.earlierCandles, 0);
+  assert.equal(r.laterCandles, 21);
   assert.equal(r.later.total, 1);
   assert.equal(r.daily.length, 1);
   assert.match(csv(r), /CALL,3\.00000,,unavailable/);

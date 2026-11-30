@@ -50,6 +50,10 @@
       daily: [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, values]) => ({day, ...countSignals(values)})),
       candleCount: candles.length, firstClose: candles.length ? candles[0].epoch + PERIOD : null,
       lastClose: candles.length ? candles[candles.length - 1].epoch + PERIOD : null,
+      startMissingSlots: candles.length ? Math.max(0, (candles[0].epoch - period.start) / PERIOD) : (period.end - period.start) / PERIOD,
+      endMissingSlots: candles.length ? Math.max(0, (period.end - candles[candles.length - 1].epoch - PERIOD) / PERIOD) : (period.end - period.start) / PERIOD,
+      earlierCandles: candles.filter(c => c.epoch + PERIOD < period.split).length,
+      laterCandles: candles.filter(c => c.epoch + PERIOD >= period.split).length,
       expectedSlots: (period.end - period.start) / PERIOD,
       unobserved: Math.max(0, (period.end - period.start) / PERIOD - candles.length), gaps, offgrid,
     };
@@ -103,6 +107,11 @@
   function splitText(stats) { return `${stats.total} signals · ${stats.matched} with · ${stats.opposite} against · ${stats.flat} flat · ${stats.unavailable} unavailable`; }
   function render(r) {
     el('study-requested').textContent = `Requested ${r.days} calendar days ending ${utc(r.end)}.`;
+    el('coverage-warning').textContent = !r.candleCount
+      ? 'No completed candles returned. This study cannot assess the requested window.'
+      : r.unobserved
+        ? `Coverage is incomplete or markets were closed: ${r.unobserved} of ${r.expectedSlots} time slots have no returned candle. ${r.startMissingSlots} are at the start and ${r.endMissingSlots} at the end. Closures, provider limits and missing data cannot be distinguished; do not assume the full period was covered.`
+        : 'A candle was returned for each requested time slot. This does not verify data accuracy or strategy performance.';
     el('stat-signals').textContent = r.totals.total;
     el('stat-matched').textContent = r.totals.matched;
     el('stat-opposite').textContent = r.totals.opposite;
@@ -114,8 +123,8 @@
     el('quality-gaps').textContent = r.gaps;
     el('quality-offgrid').textContent = r.offgrid;
     el('study-split').textContent = `Time boundary: ${utc(r.split)} (UTC). Earlier signals whose next close crosses this boundary are unavailable for the split comparison.`;
-    el('split-earlier').textContent = splitText(r.earlier);
-    el('split-later').textContent = splitText(r.later);
+    el('split-earlier').textContent = `${r.earlierCandles} candles · ${splitText(r.earlier)}`;
+    el('split-later').textContent = `${r.laterCandles} candles · ${splitText(r.later)}`;
     const table = el('study-daily'); table.replaceChildren();
     if (!r.daily.length) {
       const tr = document.createElement('tr'), td = document.createElement('td');
@@ -139,7 +148,7 @@
       const data = await readPublicCandles(period);
       report = analyze(data, now, days);
       render(report);
-      el('study-status').textContent = report.candleCount ? 'Study complete. Review the returned date range and data-quality notes.' : 'No completed candles were returned for the selected window.';
+      el('study-status').textContent = !report.candleCount ? 'No completed candles were returned for the selected window.' : report.unobserved ? 'Study complete, but some requested time slots have no candle. Review coverage before interpreting results.' : 'Study complete. Review the returned dates and data-quality notes.';
     } catch (error) {
       const messages = new Set(['The data request timed out. Please try again.', 'Could not send the market-data request.', 'Deriv returned unreadable data.', 'Deriv could not provide the requested history. Try a shorter window later.', 'Deriv returned an unexpected history response.', 'Could not connect to public market data.', 'The market-data connection closed before the response.', 'Could not open the market-data connection.']);
       el('study-status').textContent = `${messages.has(error.message) ? error.message : 'Candle data failed validation or could not be analyzed.'} No trades were sent.`;

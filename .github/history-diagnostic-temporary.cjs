@@ -14,6 +14,12 @@ const {chromium}=require('playwright-core');
    console.log(`::notice title=Research browser test::days=${days} status=${data.status} candles=${data.candles} signals=${data.signals} actual=${data.actual} errors=${errors.length}`);
    if(!data.visible||!data.status.startsWith('Study complete')||!Number(data.signals)||errors.length||data.sent.some(x=>!x.ticks_history||x.style!=='candles'||x.granularity!==300))throw Error('Research integration failed');
   }
+  const pages = await page.evaluate(async () => {
+   const end=Math.floor(Date.now()/300000)*300, start=end-14*86400-25*300;
+   const get=e=>new Promise((resolve,reject)=>{const w=new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');const t=setTimeout(()=>reject(Error('timeout')),25000);w.onopen=()=>w.send(JSON.stringify({ticks_history:'frxEURUSD',start,end:String(e),count:5000,style:'candles',granularity:300,req_id:1}));w.onmessage=ev=>{const d=JSON.parse(ev.data);if(d.req_id===1){clearTimeout(t);w.close();resolve(d);}};w.onerror=()=>reject(Error('socket'));});
+   const first=await get(end);const valid=first.candles.filter(x=>Number.isInteger(x.epoch)&&x.epoch%300===0);const boundary=valid[0].epoch;const second=await get(boundary);return {count1:first.candles.length,first1:first.candles[0].epoch,end1:first.candles.at(-1).epoch,boundary,count2:second.candles?.length,first2:second.candles?.[0]?.epoch,end2:second.candles?.at(-1)?.epoch,error:second.error?.code};
+  });
+  console.log(`::notice title=Historic pagination::${JSON.stringify(pages)}`);
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(()=>document.querySelector('#strategy-status').textContent!=='Loading candles…',null,{timeout:30000});
   const chart=await page.locator('#strategy-status').textContent();

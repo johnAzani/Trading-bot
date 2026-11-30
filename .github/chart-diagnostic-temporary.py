@@ -23,7 +23,9 @@ for _ in range(100):
         prev = -1
         for row in c:
             epoch, close = row.get('epoch'), row.get('close')
-            if not isinstance(epoch, int) or epoch % 300 or epoch <= prev: invalid.append('epoch')
+            if not isinstance(epoch, int) or epoch % 300 or epoch <= prev:
+                invalid.append('epoch')
+                print('::notice title=Bad candle::epoch=%s previous=%s remainder=%s' % (epoch, prev, epoch % 300 if isinstance(epoch, int) else 'na'))
             prev = epoch if isinstance(epoch, int) else prev
             s = str(close)
             # Mirror the browser scaledPrice acceptance check.

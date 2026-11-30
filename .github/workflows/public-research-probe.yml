@@ -1,0 +1,21 @@
+name: Temporary public research probe
+on:
+  push:
+    branches: [arena/61a1e199-trading-bot]
+permissions:
+  contents: read
+  checks: write
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: 'python3 -m pip install --require-hashes --only-binary=:all: -r requirements-trading.txt'
+      - run: python3 research_tmp/public_probe.py
+      - name: Record public diagnostic results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: 'gh api -X POST "repos/${GITHUB_REPOSITORY}/check-runs" -f name="Public quote research" -f head_sha="$GITHUB_SHA" -f status=completed -f conclusion=success -f "output[title]=Unauthenticated public quote research" -f "output[summary]=$(cat research_tmp/results.json)"'

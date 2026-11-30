@@ -31,7 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install dependency
-        run: python3 -m pip install --require-hashes --only-binary=:all: -r requirements-trading.txt
+        run: 'python3 -m pip install --require-hashes --only-binary=:all: -r requirements-trading.txt'
       - name: Run one demo strategy cycle
         env:
           DERIV_APP_ID: ${{ secrets.DERIV_APP_ID }}

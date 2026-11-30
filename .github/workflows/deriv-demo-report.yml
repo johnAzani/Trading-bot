@@ -1,0 +1,23 @@
+name: Deriv demo trading report
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  report:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check out project
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Summarize demo journal
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -m forex_bot.deriv_report

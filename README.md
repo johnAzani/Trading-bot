@@ -1,6 +1,6 @@
 # Forex paper-trading starter
 
-A free, broker-independent **offline simulator** for EUR/USD. It reads bid/ask quotes from a CSV, applies an illustrative moving-average crossover strategy, and reports simulated trades in USD. It does not connect to a broker, stream live prices, or place real orders. A broker and its API must be selected and implemented before live or broker-demo trading is possible. There is no promise of profits; even practice-account results differ from live trading.
+An offline EUR/USD simulator plus optional Deriv demo-only GitHub Actions workflows. The simulator reads bid/ask quotes from a CSV; the separate experimental demo workflow can submit a virtual-funds options contract only after explicit manual opt-in. There is **no live-trading mode**. Forex-based fixed-duration options are not the same as forex CFD positions, and demo results do not predict profits or live performance.
 
 ## Get started
 
@@ -56,17 +56,38 @@ The manually triggered **Deriv demo strategy check** authenticates to exactly on
 
 Run GitHub Actions → **Deriv demo strategy check** → **Run workflow** → select `main`. The existing `DERIV_APP_ID` and `DERIV_API_TOKEN` secrets are required. The app asks Deriv for a demo WebSocket session and rejects URLs outside its documented demo endpoint; redirects are disabled. It does not expose the session URL, account details, or API response bodies in logs. The authenticated demo session, portfolio and conditional proposal calls have been tested only with mocks, not the real Deriv API. The credential remains trade-capable if misused; never share it and review workflows before running.
 
-Before enabling any future demo orders, implement durable duplicate-order prevention, reconciliation of uncertain outcomes, position monitoring and a trade journal; explicitly authorize a run. Do not infer live-trading readiness from this check.
+The experimental manual demo-order workflows below use a separate code path. A passing readiness check does not guarantee that a demo order will succeed or that any strategy is profitable.
 
 ### Check a Deriv demo account
 
-The `python -m forex_bot.deriv_account` command performs an authenticated **GET** to list Options accounts, displaying only active demo accounts. It does not place orders or start a bot. It requires a Deriv PAT application, app ID and personal access token, entered privately at hidden prompts on your own trusted computer; it does not save them. The endpoint's [documentation](https://developers.deriv.com/docs/options/get-accounts/) specifies `trade` scope even for account discovery. **A trade-scoped token may be able to place real trades if misused**, even though this check cannot; do not share it, store it in the repository, or enter it on an untrusted device. Revoke it if exposed. Deriv eligibility and permissions may vary. This check has only been tested with mock responses, not a real Deriv account. No demo-order handling has been implemented; explicit user authorization is required before any simulated trades are sent to a broker.
+The `python -m forex_bot.deriv_account` command performs an authenticated **GET** to list Options accounts, displaying only active demo accounts. It does not place orders or start a bot. It requires a Deriv PAT application, app ID and personal access token, entered privately at hidden prompts on your own trusted computer; it does not save them. The endpoint's [documentation](https://developers.deriv.com/docs/options/get-accounts/) specifies `trade` scope even for account discovery. **A trade-scoped token may be able to place real trades if misused**, even though this check cannot; do not share it, store it in the repository, or enter it on an untrusted device. Revoke it if exposed. Deriv eligibility and permissions may vary. The account discovery check has succeeded against a Deriv demo account. The separate demo-order workflow described below has only been tested with mocks and requires explicit authorization before it can submit a virtual-funds contract.
 
 ### Run the demo account check with GitHub Actions
 
 A manual workflow, `.github/workflows/deriv-demo-check.yml`, performs only the account discovery check; it never places orders and does not run on a schedule or on pushes. It only prints success or failure, not account details or API responses. It must first be committed and pushed and the workflow file must exist on the repository's default branch for GitHub's **Run workflow** button to appear. In GitHub repository Settings → Secrets and variables → Actions, create the repository secrets `DERIV_APP_ID` and `DERIV_API_TOKEN` yourself. Do not paste the values in chat. After reviewing the trusted code, go to Actions → Deriv demo account check → Run workflow, and choose a trusted branch. A successful check does not start demo trading.
 
 **Security:** Deriv documents the account-list endpoint as requiring the `trade` scope. Such a token may be able to trade real accounts if misused. Only store it in a repository where you trust everyone who can modify and run workflows; a malicious workflow can exfiltrate secrets despite GitHub's masking. Review code and workflow changes before executing, use the least privileges Deriv provides, restrict access, and revoke the token if exposed. This workflow has unit tests but has not been tested with real credentials or against Deriv from GitHub Actions.
+
+## Experimental demo contract execution (disabled by default)
+
+**This is not live trading and has not been tested end to end against Deriv or GitHub Actions.** The manual workflow can buy fixed-duration EUR/USD CALL or PUT options with virtual funds; these are not ordinary forex positions or multipliers. The entire $1 virtual stake can be lost. There is no promise of profits and no live switch. Check that these products are offered for your demo account and jurisdiction before using the workflow.
+
+### How it works
+
+- Only a manual run on `main` can attempt a contract; there is no schedule. Both the `DEMO_TRADING_ENABLED` repository variable set to `true` and the explicit `PLACE_ONE_DEMO_TRADE` choice are required. Without both, no order is sent.
+- The account list must contain exactly one active USD demo Options account with at least 100 virtual USD. The authenticated URL must be Deriv's exact demo WebSocket endpoint. The current balance and account identity are checked, and the portfolio must be empty before and after reserving a trade.
+- On a fresh five-minute 5/20 SMA crossover, the workflow requests a five-minute fixed-duration CALL or PUT proposal. It accepts only a fresh quote costing at most 1 virtual USD; no crossover means no order. There is no martingale or automatic retry. A run can send at most one buy request.
+- Before buying, the workflow creates a durable reservation in GitHub Issues. Any open journal entry blocks further trades; the same candle is never retried and a maximum of three reservations per UTC day are allowed, including failed or skipped reservations. Workflow concurrency serializes this project's trade and reconciliation runs. These limits do not control manual trades or other applications.
+- After a confirmed buy, run **Deriv demo trade reconciliation** manually after expiry. It checks the recorded contract, and closes the issue only after Deriv confirms settlement and returns profit. **Deriv demo trading report** summarizes recorded wins, losses, virtual P&L and unresolved entries. The report is not an audited statement or a measure of live performance.
+- If a buy response is lost or a reservation remains `reserved`, its outcome is unknown. The bot intentionally stays locked. Check Deriv's demo portfolio and transaction history manually; seek Deriv support if uncertain. Close the journal issue manually only after verifying what happened. Do not blindly retry or delete journal issues. Re-run the reconciliation workflow for a known purchased contract; never rerun an old order job.
+
+### Before opting in
+
+1. Confirm the **Deriv demo strategy check** works, review code and safety rules, and understand that the order/reconciliation endpoints have only mock tests. The account list and public signal were tested separately, not the order lifecycle.
+2. The journal uses GitHub Issues and needs Issues enabled and GitHub Actions permission to write issues. **Issue contents are visible to everyone who can view the repository**: they contain demo trade timestamps, direction, contract ID, account-ID hash and virtual results, but never the token. Use a private trusted repository if that visibility is inappropriate. Anyone able to edit workflow code or issues could compromise the safeguards or exfiltrate secrets. Do not use untrusted branches, forks, runners or collaborators.
+3. In Settings → Secrets and variables → Actions → **Variables**, optionally create `DEMO_TRADING_ENABLED` with value `true`. Leave it unset or change it to `false` to stop future purchases. This does not close an existing demo contract. Keep `DERIV_APP_ID` and `DERIV_API_TOKEN` as Actions **secrets**; a trade-scoped token could access real accounts if misused.
+4. Only when ready, open Actions → **Deriv demo trade (manual)** → Run workflow, choose `main` and explicitly select `PLACE_ONE_DEMO_TRADE`. The default is `NO`. A successful run may still report no crossover and place nothing.
+5. Review the run and the journal issue. After the contract expires, run **Deriv demo trade reconciliation** on `main`; then run **Deriv demo trading report** as desired. GitHub Actions is not a reliable real-time trading or monitoring service; the five-minute contract relies on Deriv settlement, and reconciliation runs only when requested.
 
 ## Alternative: connect a Deriv cTrader demo account (read-only)
 

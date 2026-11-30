@@ -8,7 +8,7 @@
   <title>Fieldnote | Demo trading desk</title>
   <link rel="stylesheet" href="styles.css?v=6">
   <script src="app.js?v=4" defer></script>
-  <script src="strategy.js?v=6" defer></script>
+  <script src="strategy.js?v=7" defer></script>
   <script src="chart.js?v=4" defer></script>
 </head>
 <body>
@@ -44,7 +44,7 @@
 
         <section class="market-panel strategy-panel" id="market" aria-labelledby="strategy-title">
           <div class="market-top"><div><p class="eyebrow dark"><span></span> PUBLIC MARKET · STRATEGY REPLAY</p><h2 id="strategy-title">EUR / USD <span class="market-subtitle">· 5-minute chart</span></h2><p class="market-description">Completed Deriv candles with hypothetical 5 / 20 SMA signals</p></div><div class="market-controls"><span id="strategy-status" class="chart-status waiting" role="status">Loading candles…</span><button id="strategy-retry" class="chart-reconnect" type="button">Retry candles</button></div></div>
-          <p class="strategy-diagnostic" id="strategy-diagnostic" aria-live="polite">Chart version 6 · Connecting to public candle data.</p>
+          <p class="strategy-diagnostic" id="strategy-diagnostic" aria-live="polite">Chart version 7 · Connecting to public candle data.</p>
           <div class="tick-header"><span id="chart-status" class="chart-status" role="status">Connecting…</span><button id="chart-reconnect" class="chart-reconnect" type="button">Reconnect</button></div>
           <div class="market-price-row"><div><span class="market-price-label">LATEST QUOTE</span><strong id="chart-price" class="market-price">—</strong></div><div class="market-time"><span>LAST TICK · UTC</span><strong id="chart-time">—</strong></div></div>
           <div class="strategy-summary"><div><span class="market-price-label">LATEST COMPLETED CANDLE</span><strong id="strategy-latest">—</strong></div><div><span class="market-price-label">LATEST CROSSOVER</span><strong id="strategy-signal">—</strong></div></div>
@@ -63,6 +63,7 @@
         <div class="section-heading" id="activity"><div><p class="eyebrow dark"><span></span> YOUR WORKFLOW</p><h2>Everything in its place<span class="heading-dot">.</span></h2><p>A simple toolkit for your next demo session.</p></div><span class="section-number">THE DESK / 01</span></div>
         <div class="desk-grid">
           <section class="panel action-panel" aria-labelledby="actions-title"><div class="panel-header"><div><span class="panel-kicker">01 / GET STARTED</span><h3 id="actions-title">Your next move</h3><p>Choose what you’d like to do.</p></div><span class="panel-symbol">↗</span></div>
+            <a class="action-row" href="research.html"><span class="action-icon blue">⌁</span><span class="action-copy"><strong>Research history</strong><small>Compare signals across 7 or 14 days</small></span><span class="action-arrow">↗</span></a>
             <a class="action-row" href="https://github.com/johnAzani/Trading-bot/actions/workflows/deriv-demo-strategy-check.yml" target="_blank" rel="noopener noreferrer"><span class="action-icon sage">⌁</span><span class="action-copy"><strong>Check readiness</strong><small>Check your demo account &amp; strategy</small></span><span class="action-arrow">↗</span></a>
             <a class="action-row" href="https://github.com/johnAzani/Trading-bot/actions/workflows/deriv-demo-trade.yml" target="_blank" rel="noopener noreferrer"><span class="action-icon lime">↗</span><span class="action-copy"><strong>Run a demo cycle</strong><small>Manually check for a trade signal</small></span><span class="action-arrow">↗</span></a>
             <a class="action-row" href="https://github.com/johnAzani/Trading-bot/actions/workflows/deriv-demo-reconcile.yml" target="_blank" rel="noopener noreferrer"><span class="action-icon peach">✓</span><span class="action-copy"><strong>Reconcile a trade</strong><small>Check settlement after a purchase</small></span><span class="action-arrow">↗</span></a>

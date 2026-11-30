@@ -73,6 +73,30 @@ function movingAverages(candles, period) {
   });
 }
 
+// A pivot at i becomes knowable only after candles i+1 and i+2 have closed.
+// Equal highs/lows are not treated as pivots; missing candles break continuity.
+function priceAction(candles) {
+  let segmentStart = 0;
+  for (let i = 1; i < candles.length; i++) {
+    if (candles[i].breakBefore || candles[i].epoch - candles[i - 1].epoch !== STRATEGY_PERIOD) segmentStart = i;
+  }
+  const swings = [];
+  for (let i = segmentStart + 2; i + 2 < candles.length; i++) {
+    const neighbours = [candles[i - 2], candles[i - 1], candles[i + 1], candles[i + 2]];
+    if (neighbours.every(c => candles[i].high > c.high)) swings.push({type: 'high', index: i, confirmation: i + 2, price: candles[i].high});
+    if (neighbours.every(c => candles[i].low < c.low)) swings.push({type: 'low', index: i, confirmation: i + 2, price: candles[i].low});
+  }
+  const highs = swings.filter(s => s.type === 'high'), lows = swings.filter(s => s.type === 'low');
+  let structure = 'Not enough confirmed swings';
+  if (highs.length >= 2 && lows.length >= 2) {
+    const [h1, h2] = highs.slice(-2), [l1, l2] = lows.slice(-2);
+    structure = h2.price > h1.price && l2.price > l1.price ? 'Higher highs & higher lows'
+      : h2.price < h1.price && l2.price < l1.price ? 'Lower highs & lower lows'
+      : 'Mixed or sideways structure';
+  }
+  return {swings, structure, high: highs.at(-1) || null, low: lows.at(-1) || null};
+}
+
 function strategyGeometry(candles, indicators = []) {
   if (candles.length < 2) return null;
   const values = indicators.flat().filter(Number.isFinite);
@@ -84,13 +108,13 @@ function strategyGeometry(candles, indicators = []) {
   return {slot, xAt, priceY, high: high + pad, low: low - pad};
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = {scaledPrice, completedCandles, findSignals, strategyGeometry, movingAverages};
+if (typeof module !== 'undefined' && module.exports) module.exports = {scaledPrice, completedCandles, findSignals, strategyGeometry, movingAverages, priceAction};
 
 if (typeof document !== 'undefined') {
   const el = id => document.getElementById(id);
   const utc = epoch => new Date(epoch * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const axis = epoch => new Date(epoch * 1000).toISOString().slice(5, 16).replace('T', ' ');
-  let lastCloseTime = null, available = null, savedCandles = [];
+  let lastCloseTime = null, available = null, savedCandles = [], structureText = 'Not enough confirmed swings';
   const explanations = {
     timeout: 'C1: No candle response in 15 seconds. Tap Retry candles.',
     rejected: 'C2: Deriv rejected the candle request. Tap Retry candles.',
@@ -102,16 +126,18 @@ if (typeof document !== 'undefined') {
   };
   function setStatus(text, cls) { const node = el('strategy-status'); node.textContent = text; node.className = `chart-status ${cls}`; }
   function updateStatus() {
-    if (available === null) { setStatus('Loading candles…', 'waiting'); return; }
-    if (!available) { setStatus('Candles unavailable', 'offline'); return; }
-    if (!lastCloseTime || Date.now() / 1000 - lastCloseTime > 600) { setStatus('Historical data · stale', 'waiting'); return; }
+    const info = el('price-action-status');
+    if (available === null) { setStatus('Loading candles…', 'waiting'); info.textContent = 'Waiting for completed candles…'; return; }
+    if (!available) { setStatus('Candles unavailable', 'offline'); info.textContent = 'Candle data unavailable; any shown levels are historical.'; return; }
+    if (!lastCloseTime || Date.now() / 1000 - lastCloseTime > 600) { setStatus('Historical data · stale', 'waiting'); info.textContent = `${structureText} · historical data, not current`; return; }
     setStatus('Recent candles', 'live');
+    info.textContent = `${structureText} · descriptive only`;
   }
   function unavailable(reason = 'unexpected') {
     available = false;
     updateStatus();
     const message = explanations[reason] || explanations.unexpected;
-    el('strategy-diagnostic').textContent = `Chart version 5 · ${message}`;
+    el('strategy-diagnostic').textContent = `Chart version 6 · ${message}`;
     if (!lastCloseTime) {
       el('strategy-placeholder').hidden = false;
       el('strategy-placeholder').textContent = message;
@@ -124,7 +150,7 @@ if (typeof document !== 'undefined') {
     catch (_) { unavailable('invalid'); return; }
     if (!candles.length) { unavailable('empty'); return; }
     available = true;
-    el('strategy-diagnostic').textContent = 'Chart version 5 · Public candle data received.';
+    el('strategy-diagnostic').textContent = 'Chart version 6 · Public candle data received.';
     lastCloseTime = candles[candles.length - 1].epoch + STRATEGY_PERIOD;
     updateStatus();
     savedCandles = candles;
@@ -135,6 +161,12 @@ if (typeof document !== 'undefined') {
     const range = [30, 60, 120].includes(requested) ? requested : 60;
     const allSignals = findSignals(candles), shown = candles.slice(-range), first = shown[0].epoch;
     const signals = allSignals.filter(signal => signal.epoch >= first);
+    const action = priceAction(candles);
+    structureText = action.structure;
+    updateStatus();
+    for (const [key, level] of [['high', action.high], ['low', action.low]]) {
+      el(`price-action-${key}`).textContent = level ? `${level.price.toFixed(5)} · confirmed ${utc(candles[level.confirmation].epoch + STRATEGY_PERIOD)}` : 'Not available';
+    }
     const last = candles[candles.length - 1];
     el('strategy-latest').textContent = `${last.price.toFixed(5)} · ${utc(lastCloseTime)}`;
     // Only label the latest candle if its entire 21-candle window is usable.
@@ -182,6 +214,27 @@ if (typeof document !== 'undefined') {
         el(id).setAttribute('d', path);
       }
       drawAverage(5, 'strategy-fast'); drawAverage(20, 'strategy-slow');
+      const levels = el('price-levels'), pivots = el('price-swings');
+      levels.replaceChildren(); pivots.replaceChildren();
+      if (el('price-action-toggle').checked) {
+        const firstIndex = candles.length - shown.length;
+        for (const swing of action.swings) {
+          const index = swing.confirmation - firstIndex;
+          if (index < 0 || index >= shown.length || swing.price < geometry.low || swing.price > geometry.high) continue;
+          const x = geometry.xAt(index), y = geometry.priceY(swing.price);
+          const marker = svg('polygon', {points:`${x},${y-6} ${x+6},${y} ${x},${y+6} ${x-6},${y}`, fill:swing.type === 'high' ? '#7765a2' : '#447d9f', stroke:'#fff', 'stroke-width':1, 'vector-effect':'non-scaling-stroke'});
+          const title = svg('title', {}); title.textContent = `Swing ${swing.type} ${swing.price.toFixed(5)} · confirmed ${utc(candles[swing.confirmation].epoch + STRATEGY_PERIOD)}`;
+          marker.append(title); pivots.append(marker);
+        }
+        for (const level of [action.high, action.low]) {
+          if (!level || level.price < geometry.low || level.price > geometry.high) continue;
+          const start = Math.max(0, level.confirmation - firstIndex);
+          const y = geometry.priceY(level.price);
+          const line = svg('line', {x1:geometry.xAt(start), x2:800, y1:y, y2:y, stroke:level.type === 'high' ? '#7765a2' : '#447d9f', 'stroke-width':1.2, 'stroke-dasharray':'6 4', 'vector-effect':'non-scaling-stroke'});
+          const title = svg('title', {}); title.textContent = `Latest confirmed swing ${level.type} ${level.price.toFixed(5)}`;
+          line.append(title); levels.append(line);
+        }
+      }
       for (const signal of signals) {
         const index = shown.findIndex(c => c.epoch === signal.epoch);
         if (index < 0) continue;
@@ -213,10 +266,11 @@ if (typeof document !== 'undefined') {
     }
   }
   el('strategy-range').addEventListener('change', () => { if (savedCandles.length) renderStrategy(savedCandles); });
+  el('price-action-toggle').addEventListener('change', () => { if (savedCandles.length) renderStrategy(savedCandles); });
   el('strategy-retry').addEventListener('click', () => {
     available = null;
     updateStatus();
-    el('strategy-diagnostic').textContent = 'Chart version 5 · Reconnecting to public candle data.';
+    el('strategy-diagnostic').textContent = 'Chart version 6 · Reconnecting to public candle data.';
     el('chart-reconnect').click();
   });
   window.strategyChart = {handleCandles, unavailable, updateStatus};

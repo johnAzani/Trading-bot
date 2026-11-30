@@ -1,0 +1,18 @@
+name: Temporary price action browser test
+on:
+  push:
+    branches: [arena/8abc2715-trading-bot]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: npm install --prefix "$RUNNER_TEMP/diagnostic" --no-save playwright-core@1.56.1
+      - env:
+          NODE_PATH: ${{ runner.temp }}/diagnostic/node_modules
+        run: node .github/price-action-diagnostic-temporary.cjs

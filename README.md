@@ -44,6 +44,12 @@ python -m forex_bot.deriv
 
 This is a **public-data-only connectivity check**, not an account connection or a trading bot. It sends no orders and does not connect a demo account. Sandbox network restrictions prevent a live endpoint test; unit tests use mock responses.
 
+### Preview the strategy on public market data
+
+The manually started **Deriv strategy preview** GitHub Actions workflow fetches recent EUR/USD five-minute candles from Deriv's public API and reports an illustrative 5/20 simple moving-average crossover (up, down, or none). It skips incomplete candles, missing/gapped data, and stale data; markets may close over weekends. No token or account is used and no orders or contracts are created. A crossover is not a recommendation or a prediction of profit. This is a signal preview only—not a Deriv demo trade, contract simulation, performance test, or an automated trading bot. It must not be used as proof the strategy is profitable.
+
+Run it from GitHub Actions → **Deriv strategy preview** → **Run workflow** → select `main` → **Run workflow**. Once complete, open the run and expand **Preview strategy** to see the result. The workflow runs once per click; it is not scheduled. Public market-data connectivity has not been tested from GitHub Actions yet. For local use: `python -m pip install -r requirements-deriv.txt` followed by `python -m forex_bot.deriv_signal`.
+
 ### Check a Deriv demo account
 
 The `python -m forex_bot.deriv_account` command performs an authenticated **GET** to list Options accounts, displaying only active demo accounts. It does not place orders or start a bot. It requires a Deriv PAT application, app ID and personal access token, entered privately at hidden prompts on your own trusted computer; it does not save them. The endpoint's [documentation](https://developers.deriv.com/docs/options/get-accounts/) specifies `trade` scope even for account discovery. **A trade-scoped token may be able to place real trades if misused**, even though this check cannot; do not share it, store it in the repository, or enter it on an untrusted device. Revoke it if exposed. Deriv eligibility and permissions may vary. This check has only been tested with mock responses, not a real Deriv account. No demo-order handling has been implemented; explicit user authorization is required before any simulated trades are sent to a broker.

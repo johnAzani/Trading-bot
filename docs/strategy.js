@@ -4,7 +4,6 @@
 const STRATEGY_PERIOD = 300;
 const STRATEGY_FAST = 5;
 const STRATEGY_SLOW = 20;
-const STRATEGY_DISPLAY = 120;
 const STRATEGY_SCALE = 12;
 
 // Fixed decimal arithmetic avoids floating-point equality errors in SMA crossings.
@@ -30,10 +29,11 @@ function completedCandles(input, now) {
     // Deriv can return an off-grid partial candle at a market opening. It is
     // not usable for this strategy: skip it and break continuity explicitly.
     if (candle.epoch % STRATEGY_PERIOD) { breakBefore = true; continue; }
-    const close = scaledPrice(candle.close);
-    if (close === null) throw new Error('Invalid candle price');
+    const close = scaledPrice(candle.close), open = scaledPrice(candle.open);
+    const high = scaledPrice(candle.high), low = scaledPrice(candle.low);
+    if ([close, open, high, low].some(value => value === null) || low > open || low > close || high < open || high < close || high < low) throw new Error('Invalid candle prices');
     if (candle.epoch + STRATEGY_PERIOD <= now) {
-      result.push({epoch: candle.epoch, close, price: Number(candle.close), breakBefore});
+      result.push({epoch: candle.epoch, close, price: Number(candle.close), open: Number(candle.open), high: Number(candle.high), low: Number(candle.low), breakBefore});
       breakBefore = false;
     }
   }
@@ -64,26 +64,33 @@ function findSignals(candles) {
   return signals;
 }
 
-function strategyGeometry(candles) {
-  if (candles.length < 2) return null;
-  const low = Math.min(...candles.map(c => c.price)), high = Math.max(...candles.map(c => c.price));
-  const pad = Math.max((high - low) * .18, high * .00001);
-  const start = candles[0].epoch, duration = Math.max(1, candles[candles.length - 1].epoch - start);
-  const locate = c => ({x: (c.epoch - start) / duration * 800, y: 230 - (c.price - low + pad) / (high - low + 2 * pad) * 195});
-  const line = candles.map((c, i) => {
-    const p = locate(c);
-    return `${!i || c.breakBefore || c.epoch - candles[i - 1].epoch !== STRATEGY_PERIOD ? 'M' : 'L'}${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
-  }).join(' ');
-  return {line, locate, high: high + pad, low: low - pad};
+function movingAverages(candles, period) {
+  return candles.map((c, i) => {
+    if (i < period - 1) return null;
+    const window = candles.slice(i - period + 1, i + 1);
+    if (window.some((v, j) => j && (v.breakBefore || v.epoch - window[j - 1].epoch !== STRATEGY_PERIOD))) return null;
+    return Number(window.reduce((sum, v) => sum + v.close, 0n)) / period / 1e12;
+  });
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = {scaledPrice, completedCandles, findSignals, strategyGeometry};
+function strategyGeometry(candles, indicators = []) {
+  if (candles.length < 2) return null;
+  const values = indicators.flat().filter(Number.isFinite);
+  const low = Math.min(...candles.map(c => c.low), ...values), high = Math.max(...candles.map(c => c.high), ...values);
+  const pad = Math.max((high - low) * .15, high * .00001);
+  const slot = 800 / candles.length;
+  const priceY = price => 230 - (price - low + pad) / (high - low + 2 * pad) * 195;
+  const xAt = index => (index + 0.5) * slot;
+  return {slot, xAt, priceY, high: high + pad, low: low - pad};
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = {scaledPrice, completedCandles, findSignals, strategyGeometry, movingAverages};
 
 if (typeof document !== 'undefined') {
   const el = id => document.getElementById(id);
   const utc = epoch => new Date(epoch * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const axis = epoch => new Date(epoch * 1000).toISOString().slice(5, 16).replace('T', ' ');
-  let lastCloseTime = null, available = null;
+  let lastCloseTime = null, available = null, savedCandles = [];
   const explanations = {
     timeout: 'C1: No candle response in 15 seconds. Tap Retry candles.',
     rejected: 'C2: Deriv rejected the candle request. Tap Retry candles.',
@@ -104,7 +111,7 @@ if (typeof document !== 'undefined') {
     available = false;
     updateStatus();
     const message = explanations[reason] || explanations.unexpected;
-    el('strategy-diagnostic').textContent = `Chart version 4 · ${message}`;
+    el('strategy-diagnostic').textContent = `Chart version 5 · ${message}`;
     if (!lastCloseTime) {
       el('strategy-placeholder').hidden = false;
       el('strategy-placeholder').textContent = message;
@@ -117,10 +124,16 @@ if (typeof document !== 'undefined') {
     catch (_) { unavailable('invalid'); return; }
     if (!candles.length) { unavailable('empty'); return; }
     available = true;
-    el('strategy-diagnostic').textContent = 'Chart version 4 · Public candle data received.';
+    el('strategy-diagnostic').textContent = 'Chart version 5 · Public candle data received.';
     lastCloseTime = candles[candles.length - 1].epoch + STRATEGY_PERIOD;
     updateStatus();
-    const allSignals = findSignals(candles), shown = candles.slice(-STRATEGY_DISPLAY), first = shown[0].epoch;
+    savedCandles = candles;
+    renderStrategy(candles);
+  }
+  function renderStrategy(candles) {
+    const requested = Number(el('strategy-range').value);
+    const range = [30, 60, 120].includes(requested) ? requested : 60;
+    const allSignals = findSignals(candles), shown = candles.slice(-range), first = shown[0].epoch;
     const signals = allSignals.filter(signal => signal.epoch >= first);
     const last = candles[candles.length - 1];
     el('strategy-latest').textContent = `${last.price.toFixed(5)} · ${utc(lastCloseTime)}`;
@@ -129,24 +142,52 @@ if (typeof document !== 'undefined') {
     const enough = recent.length === STRATEGY_SLOW + 1 && recent.every((c, i) => !i || (!c.breakBefore && c.epoch - recent[i - 1].epoch === STRATEGY_PERIOD));
     const latestSignal = allSignals.find(signal => signal.epoch === last.epoch);
     el('strategy-signal').textContent = !enough ? 'Insufficient continuous data' : latestSignal ? `${latestSignal.direction} · hypothetical` : 'No crossover';
-    const geometry = strategyGeometry(shown);
+    const averages = {5: movingAverages(candles, 5).slice(-shown.length), 20: movingAverages(candles, 20).slice(-shown.length)};
+    const geometry = strategyGeometry(shown, Object.values(averages));
     if (geometry) {
       el('strategy-placeholder').hidden = true;
-      el('strategy-line').setAttribute('d', geometry.line);
       el('strategy-high').textContent = geometry.high.toFixed(5);
       el('strategy-low').textContent = geometry.low.toFixed(5);
       el('strategy-start').textContent = axis(shown[0].epoch + STRATEGY_PERIOD);
       el('strategy-end').textContent = axis(lastCloseTime);
-      const group = el('strategy-markers'); group.replaceChildren();
+      const candleGroup = el('strategy-candles'), gaps = el('strategy-gaps'), group = el('strategy-markers');
+      candleGroup.replaceChildren(); gaps.replaceChildren(); group.replaceChildren();
+      const svg = (tag, attrs) => {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+        return node;
+      };
+      shown.forEach((c, i) => {
+        const x = geometry.xAt(i), colour = c.price >= c.open ? '#598e63' : '#c97b70';
+        if (i && (c.breakBefore || c.epoch - shown[i - 1].epoch !== STRATEGY_PERIOD)) {
+          const gap = svg('line', {x1: x - geometry.slot / 2, x2: x - geometry.slot / 2, y1: 25, y2: 230, stroke: '#b5c1b2', 'stroke-dasharray': '3 4', 'vector-effect': 'non-scaling-stroke'});
+          const title = svg('title', {}); title.textContent = 'Time gap: missing candles or market closure'; gap.append(title); gaps.append(gap);
+        }
+        const wick = svg('line', {x1:x, x2:x, y1:geometry.priceY(c.high), y2:geometry.priceY(c.low), stroke:colour, 'stroke-width':1, 'vector-effect':'non-scaling-stroke'});
+        const top = Math.min(geometry.priceY(c.open), geometry.priceY(c.price));
+        const height = Math.max(1, Math.abs(geometry.priceY(c.open) - geometry.priceY(c.price)));
+        const body = svg('rect', {x:x - geometry.slot * .3, y:top, width:geometry.slot * .6, height, fill:colour});
+        const title = svg('title', {}); title.textContent = `${utc(c.epoch + STRATEGY_PERIOD)} close · O ${c.open.toFixed(5)} H ${c.high.toFixed(5)} L ${c.low.toFixed(5)} C ${c.price.toFixed(5)}`;
+        body.append(title); candleGroup.append(wick, body);
+      });
+      function drawAverage(period, id) {
+        const values = averages[period];
+        let path = '', connected = false;
+        shown.forEach((c, i) => {
+          if (values[i] === null) { connected = false; return; }
+          if (i && (c.breakBefore || c.epoch - shown[i - 1].epoch !== STRATEGY_PERIOD)) connected = false;
+          path += `${connected ? 'L' : 'M'}${geometry.xAt(i).toFixed(2)} ${geometry.priceY(values[i]).toFixed(2)} `;
+          connected = true;
+        });
+        el(id).setAttribute('d', path);
+      }
+      drawAverage(5, 'strategy-fast'); drawAverage(20, 'strategy-slow');
       for (const signal of signals) {
-        const point = geometry.locate(signal);
-        const marker = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
-        const y = signal.direction === 'CALL' ? -1 : 1;
-        marker.setAttribute('points', `${point.x},${point.y + y * 9} ${point.x - 8},${point.y - y * 6} ${point.x + 8},${point.y - y * 6}`);
-        marker.setAttribute('fill', signal.direction === 'CALL' ? '#5d9855' : '#c67862');
-        marker.setAttribute('stroke', '#fff'); marker.setAttribute('stroke-width', '2'); marker.setAttribute('vector-effect', 'non-scaling-stroke');
-        const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
-        title.textContent = `Hypothetical ${signal.direction} · ${utc(signal.time)} · ${signal.price.toFixed(5)}`;
+        const index = shown.findIndex(c => c.epoch === signal.epoch);
+        if (index < 0) continue;
+        const x = geometry.xAt(index), y = geometry.priceY(signal.price), direction = signal.direction === 'CALL' ? -1 : 1;
+        const marker = svg('polygon', {points:`${x},${y + direction * 9} ${x - 8},${y - direction * 6} ${x + 8},${y - direction * 6}`, fill:signal.direction === 'CALL' ? '#347c43' : '#bd594d', stroke:'#fff', 'stroke-width':2, 'vector-effect':'non-scaling-stroke'});
+        const title = svg('title', {}); title.textContent = `Hypothetical ${signal.direction} · ${utc(signal.time)} · ${signal.price.toFixed(5)}`;
         marker.append(title); group.append(marker);
       }
     } else { el('strategy-placeholder').hidden = false; el('strategy-placeholder').textContent = 'Waiting for more completed candles…'; }
@@ -171,10 +212,11 @@ if (typeof document !== 'undefined') {
       row.append(badge, info, outcome); list.append(row);
     }
   }
+  el('strategy-range').addEventListener('change', () => { if (savedCandles.length) renderStrategy(savedCandles); });
   el('strategy-retry').addEventListener('click', () => {
     available = null;
     updateStatus();
-    el('strategy-diagnostic').textContent = 'Chart version 4 · Reconnecting to public candle data.';
+    el('strategy-diagnostic').textContent = 'Chart version 5 · Reconnecting to public candle data.';
     el('chart-reconnect').click();
   });
   window.strategyChart = {handleCandles, unavailable, updateStatus};

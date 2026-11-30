@@ -3,9 +3,10 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const {scaledPrice, completedCandles, findSignals, strategyGeometry} = require('../docs/strategy.js');
+const {scaledPrice, completedCandles, findSignals, strategyGeometry, movingAverages} = require('../docs/strategy.js');
 const NOW = 300 * 100;
-const rows = values => values.map((close, i) => ({epoch: NOW - values.length * 300 + i * 300, close}));
+const bar = (epoch, close) => ({epoch, open: close, high: close, low: close, close});
+const rows = values => values.map((close, i) => bar(NOW - values.length * 300 + i * 300, close));
 
 test('fixed precision conversion validates bad prices without rounding', () => {
   assert.equal(scaledPrice('1.23456'), 1234560000000n);
@@ -16,7 +17,7 @@ test('fixed precision conversion validates bad prices without rounding', () => {
 test('crossovers match strategy and use only completed candles', () => {
   for (const [last, direction] of [[3, 'CALL'], [1, 'PUT']]) {
     const data = rows([...Array(20).fill(2), last]);
-    const signals = findSignals(completedCandles([...data, {epoch: NOW, close: 5}], NOW + 30));
+    const signals = findSignals(completedCandles([...data, bar(NOW, 5)], NOW + 30));
     assert.equal(signals.length, 1);
     assert.equal(signals[0].direction, direction);
     assert.equal(signals[0].time, NOW);
@@ -39,11 +40,11 @@ test('next close is a price comparison only; gaps do not produce signals or exit
   for (let i = 10; i < gapData.length; i++) gapData[i].epoch += 300;
   const gapped = completedCandles(gapData, NOW + 300);
   assert.equal(findSignals(gapped).length, 0);
-  assert.equal((strategyGeometry(gapped).line.match(/M/g) || []).length, 2);
+  assert.equal(movingAverages(gapped, 20).at(-1), null);
 });
 
 test('renders hypothetical markers, next close and no secret access', () => {
-  const ids = ['strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-line','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary','strategy-diagnostic','strategy-retry','chart-reconnect'];
+  const ids = ['strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-candles','strategy-gaps','strategy-fast','strategy-slow','strategy-range','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary','strategy-diagnostic','strategy-retry','chart-reconnect'];
   const element = () => ({textContent: '', hidden: false, children: [], attrs: {}, setAttribute(k,v) {this.attrs[k] = v;}, addEventListener(event, fn) {this['on' + event] = fn;}, click() {this.clicked = true; if (this.onclick) this.onclick();}, append(...items) {this.children.push(...items);}, replaceChildren(...items) {this.children = items;}});
   const nodes = Object.fromEntries(ids.map(id => [id, element()]));
   const window = {};
@@ -51,7 +52,7 @@ test('renders hypothetical markers, next close and no secret access', () => {
   vm.runInNewContext(fs.readFileSync('docs/strategy.js', 'utf8'), context);
   const now = Math.floor(Date.now() / 300000) * 300;
   const values = [...Array(20).fill(2), 3, 4];
-  const data = values.map((close, i) => ({epoch: now - values.length * 300 + i * 300, close}));
+  const data = values.map((close, i) => bar(now - values.length * 300 + i * 300, close));
   window.strategyChart.handleCandles(data);
   assert.equal(nodes['strategy-status'].textContent, 'Recent candles');
   assert.equal(nodes['strategy-markers'].children.length, 1);
@@ -67,27 +68,27 @@ test('renders hypothetical markers, next close and no secret access', () => {
 
 test('skips off-grid market-opening candles without crossing the break', () => {
   const input = rows([...Array(20).fill(2), 3]);
-  const opening = {epoch: input[0].epoch - 145, close: 2};
+  const opening = bar(input[0].epoch - 145, 2);
   const clean = completedCandles([opening, ...input], NOW);
   assert.equal(clean.length, 21);
   assert.equal(findSignals(clean)[0].direction, 'CALL');
-  const middle = [...input.slice(0, 20), {epoch: input[19].epoch + 155, close: 2}, input[20]];
+  const middle = [...input.slice(0, 20), bar(input[19].epoch + 155, 2), input[20]];
   const broken = completedCandles(middle, NOW);
   assert.equal(broken[20].breakBefore, true);
   assert.equal(findSignals(broken).length, 0);
-  assert.equal((strategyGeometry(broken).line.match(/M/g) || []).length, 2);
+  assert.equal(movingAverages(broken, 5).at(-1), null);
 });
 
 test('off-grid candles prevent next-close comparisons across a break', () => {
   const input = rows([...Array(20).fill(2), 3, 4]);
-  input.splice(21, 0, {epoch: input[20].epoch + 155, close: 3});
+  input.splice(21, 0, bar(input[20].epoch + 155, 3));
   const signals = findSignals(completedCandles(input, NOW));
   assert.equal(signals[0].direction, 'CALL');
   assert.equal(signals[0].comparison, null);
 });
 
 test('specific status codes distinguish invalid and missing candle data', () => {
-  const ids = ['strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-line','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary','strategy-diagnostic','strategy-retry','chart-reconnect'];
+  const ids = ['strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-candles','strategy-gaps','strategy-fast','strategy-slow','strategy-range','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary','strategy-diagnostic','strategy-retry','chart-reconnect'];
   const element = () => ({textContent:'', hidden:false, addEventListener(){}, setAttribute(){}, append(){}, replaceChildren(){}});
   const nodes = Object.fromEntries(ids.map(id => [id, element()]));
   const window = {};
@@ -100,4 +101,19 @@ test('specific status codes distinguish invalid and missing candle data', () => 
     window.strategyChart.unavailable(reason);
     assert.match(nodes['strategy-diagnostic'].textContent, new RegExp(code + ':'));
   }
+});
+
+test('OHLC validation rejects missing or inconsistent candle values', () => {
+  const input = [bar(300, 2)];
+  assert.equal(completedCandles(input, 600)[0].high, 2);
+  assert.throws(() => completedCandles([{epoch: 300, close: 2}], 600));
+  assert.throws(() => completedCandles([{epoch: 300, open: 2, high: 1, low: 1, close: 2}], 600));
+  assert.throws(() => completedCandles([{epoch: 300, open: 2, high: 3, low: 2.5, close: 2}], 600));
+});
+
+test('moving average is based on completed closes and breaks at gaps', () => {
+  const data = completedCandles(rows([1,2,3,4,5,6]), NOW);
+  assert.deepEqual(movingAverages(data, 5), [null,null,null,null,3,4]);
+  data[4].breakBefore = true;
+  assert.deepEqual(movingAverages(data, 5), [null,null,null,null,null,null]);
 });

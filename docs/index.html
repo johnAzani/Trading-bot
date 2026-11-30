@@ -8,6 +8,7 @@
   <title>Fieldnote | Demo trading desk</title>
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
+  <script src="chart.js" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -16,6 +17,7 @@
       <div class="side-caption">WORKSPACE</div>
       <nav class="navigation">
         <a class="nav-link active" href="#overview"><span aria-hidden="true">◫</span> Overview <span class="nav-arrow">↗</span></a>
+        <a class="nav-link" href="#market"><span aria-hidden="true">⌁</span> Live market</a>
         <a class="nav-link" href="#activity"><span aria-hidden="true">◷</span> Activity</a>
         <a class="nav-link" href="#how-it-works"><span aria-hidden="true">▤</span> How it works</a>
       </nav>
@@ -38,6 +40,13 @@
         </section>
 
         <section class="snapshot" aria-label="Strategy configuration"><div class="snapshot-item"><span class="snapshot-icon">↗</span><div><small>MARKET</small><strong>EUR / USD</strong><p>Forex-based options</p></div></div><div class="snapshot-item"><span class="snapshot-icon">◷</span><div><small>STRATEGY</small><strong>5 / 20 SMA</strong><p>5-minute candles</p></div></div><div class="snapshot-item"><span class="snapshot-icon">◇</span><div><small>MAX. STAKE</small><strong>$1 virtual</strong><p>Per demo contract</p></div></div><div class="snapshot-item"><span class="snapshot-icon">✳</span><div><small>EXECUTION</small><strong>Manual</strong><p>No scheduled trades</p></div></div></section>
+
+        <section class="market-panel" id="market" aria-labelledby="market-title">
+          <div class="market-top"><div><p class="eyebrow dark"><span></span> PUBLIC MARKET DATA</p><h2 id="market-title">EUR / USD <span class="market-subtitle">· live ticks</span></h2><p class="market-description">Recent Deriv quotes, updated while this page is open.</p></div><div class="market-controls"><span id="chart-status" class="chart-status" role="status">Connecting…</span><button id="chart-reconnect" class="chart-reconnect" type="button">Reconnect</button></div></div>
+          <div class="market-price-row"><div><span class="market-price-label">LATEST QUOTE</span><strong id="chart-price" class="market-price">—</strong></div><div class="market-time"><span>LAST TICK · UTC</span><strong id="chart-time">—</strong></div></div>
+          <div class="chart-wrap"><svg id="price-chart" viewBox="0 0 800 240" preserveAspectRatio="none" role="img" aria-label="EUR to US dollar recent tick price chart"><defs><linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9ce7e" stop-opacity=".32"/><stop offset="1" stop-color="#a9ce7e" stop-opacity="0"/></linearGradient></defs><g class="chart-grid"><line x1="0" y1="30" x2="800" y2="30"/><line x1="0" y1="90" x2="800" y2="90"/><line x1="0" y1="150" x2="800" y2="150"/><line x1="0" y1="210" x2="800" y2="210"/></g><path id="chart-area" fill="url(#chart-fill)"/><path id="chart-line" fill="none" stroke="#719f53" stroke-width="2.5" vector-effect="non-scaling-stroke"/><circle id="chart-point" r="4" fill="#719f53" visibility="hidden"/></svg><div class="chart-price-axis" aria-hidden="true"><span id="chart-high">—</span><span id="chart-low">—</span></div><div id="chart-placeholder" class="chart-placeholder">Waiting for market data…</div></div>
+          <div class="chart-axis"><span id="chart-start">—</span><span>RECENT TICKS · UTC</span><span id="chart-end">—</span></div><p class="chart-note">Indicative quotes, not trade execution prices. The line shows up to 200 recent ticks and may span gaps when markets are closed. This chart does not show the bot’s 5-minute strategy or place orders.</p>
+        </section>
 
         <div class="section-heading" id="activity"><div><p class="eyebrow dark"><span></span> YOUR WORKFLOW</p><h2>Everything in its place<span class="heading-dot">.</span></h2><p>A simple toolkit for your next demo session.</p></div><span class="section-number">THE DESK / 01</span></div>
         <div class="desk-grid">

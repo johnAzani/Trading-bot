@@ -42,6 +42,7 @@ if (typeof document !== 'undefined') {
   const line = el('chart-line'), area = el('chart-area'), marker = el('chart-point');
   const button = el('chart-reconnect');
   let points = [], socket = null, retryTimer = null, connectionTimer = null, attempt = 0;
+  let candleTimer = null, candleRequest = null, nextCandleRequest = 3;
   let connected = false, feedFailed = false, liveEpoch = null;
   const utc = epoch => new Date(epoch * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
   const shortTime = epoch => new Date(epoch * 1000).toISOString().slice(11, 19);
@@ -79,7 +80,9 @@ if (typeof document !== 'undefined') {
     let data;
     try { data = JSON.parse(event.data); } catch (_) { return; }
     if (!data || typeof data !== 'object') return;
-    if (data.req_id === 3 && typeof window !== 'undefined' && window.strategyChart) {
+    if (candleRequest !== null && data.req_id === candleRequest && typeof window !== 'undefined' && window.strategyChart) {
+      clearTimeout(candleTimer);
+      candleRequest = null;
       if (data.error || data.msg_type !== 'candles') window.strategyChart.unavailable();
       else window.strategyChart.handleCandles(data.candles);
     }
@@ -111,6 +114,8 @@ if (typeof document !== 'undefined') {
   function connect() {
     clearTimeout(retryTimer);
     clearTimeout(connectionTimer);
+    clearTimeout(candleTimer);
+    candleRequest = null;
     if (socket) { socket.onclose = null; socket.close(); }
     connected = false; feedFailed = false; liveEpoch = null;
     setStatus('Connecting…', 'waiting');
@@ -125,10 +130,12 @@ if (typeof document !== 'undefined') {
         current.send(JSON.stringify({ticks: CHART_SYMBOL, subscribe: 1, req_id: 2}));
         requestStrategyCandles();
       };
-      current.onmessage = onMessage;
+      current.onmessage = event => { if (socket === current) onMessage(event); };
       current.onerror = () => { current.close(); };
       current.onclose = () => {
         clearTimeout(connectionTimer);
+        clearTimeout(candleTimer);
+        candleRequest = null;
         connected = false; updateStatus();
         if (typeof window !== 'undefined' && window.strategyChart) window.strategyChart.unavailable();
         if (!points.length) placeholder.textContent = 'Connection lost. Trying again…';
@@ -137,12 +144,26 @@ if (typeof document !== 'undefined') {
       };
     } catch (_) {
       connected = false; setStatus('Feed unavailable', 'offline');
+      if (typeof window !== 'undefined' && window.strategyChart) window.strategyChart.unavailable();
       placeholder.textContent = 'Market data unavailable. Try reconnecting later.';
     }
   }
   function requestStrategyCandles() {
-    if (socket && socket.readyState === WebSocket.OPEN && typeof window !== 'undefined' && window.strategyChart) {
-      socket.send(JSON.stringify({ticks_history: CHART_SYMBOL, end: 'latest', count: 220, style: 'candles', granularity: 300, req_id: 3}));
+    if (socket && socket.readyState === WebSocket.OPEN && candleRequest === null && typeof window !== 'undefined' && window.strategyChart) {
+      candleRequest = nextCandleRequest++;
+      const requestId = candleRequest;
+      try {
+        socket.send(JSON.stringify({ticks_history: CHART_SYMBOL, end: 'latest', count: 220, style: 'candles', granularity: 300, req_id: requestId}));
+        candleTimer = setTimeout(() => {
+          if (candleRequest === requestId) {
+            candleRequest = null;
+            window.strategyChart.unavailable();
+          }
+        }, 15000);
+      } catch (_) {
+        candleRequest = null;
+        window.strategyChart.unavailable();
+      }
     }
   }
   button.addEventListener('click', () => { attempt = 0; connect(); });

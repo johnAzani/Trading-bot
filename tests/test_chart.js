@@ -83,3 +83,28 @@ test('requests candle replay separately using only public data', () => {
   socket.onclose();
   assert.equal(failed, true);
 });
+
+test('candle timeout reports unavailable and a retry ignores a late reply', () => {
+  const ids = ['chart-status', 'chart-price', 'chart-time', 'chart-start', 'chart-end', 'chart-placeholder', 'chart-line', 'chart-area', 'chart-point', 'chart-reconnect', 'chart-high', 'chart-low'];
+  const nodes = Object.fromEntries(ids.map(id => [id, {setAttribute() {}, addEventListener() {}}]));
+  let socket, received = 0, failures = 0, interval; const timers = new Map(); let next = 1;
+  class FakeSocket {
+    static CONNECTING = 0; static OPEN = 1;
+    constructor() {socket = this; this.readyState = 0; this.sent = [];}
+    send(x) {this.sent.push(JSON.parse(x));}
+    close() {if (this.onclose) this.onclose();}
+  }
+  const window = {strategyChart: {handleCandles() {received++;}, unavailable() {failures++;}, updateStatus() {}}};
+  vm.runInNewContext(fs.readFileSync('docs/chart.js', 'utf8'), {document: {getElementById: id => nodes[id]}, window, WebSocket: FakeSocket, Date, Map, Math, Number, JSON, String,
+    setInterval(fn, ms) {if (ms === 30000) interval = fn;}, setTimeout(fn) {const id = next++; timers.set(id, fn); return id;}, clearTimeout(id) {timers.delete(id);}});
+  socket.readyState = 1; socket.onopen();
+  assert.equal(socket.sent[2].req_id, 3);
+  const callback = [...timers.values()][0]; callback();
+  assert.equal(failures, 1);
+  interval();
+  assert.equal(socket.sent[3].req_id, 4);
+  socket.onmessage({data: JSON.stringify({req_id: 3, msg_type: 'candles', candles: []})});
+  assert.equal(received, 0);
+  socket.onmessage({data: JSON.stringify({req_id: 4, msg_type: 'candles', candles: []})});
+  assert.equal(received, 1);
+});

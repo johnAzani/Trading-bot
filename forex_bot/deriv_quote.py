@@ -7,42 +7,79 @@ import time
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
-from .deriv_account import AccountError, demo_accounts
-from .deriv_demo import DemoError, STAKE, demo_socket_url, get_demo_socket_url, request, validate_account
+from .deriv_account import demo_accounts
+from .deriv_demo import STAKE, demo_socket_url, get_demo_socket_url, request, validate_account
+
+
+# Only fixed messages and codes are printed. Never print broker responses or exceptions.
+DIAGNOSTICS = {
+    'Q1': 'Could not retrieve active demo accounts. Check account access and API permissions.',
+    'Q2': 'The account check requires exactly one active USD demo Options account with at least 100 virtual dollars.',
+    'Q3': 'Could not create a verified demo session. Check demo access and permissions.',
+    'Q4': 'Could not establish the demo WebSocket connection.',
+    'Q5': 'Could not request the demo balance.',
+    'Q6': 'Demo account identity, currency or balance could not be verified.',
+    'Q7': 'The example CALL quote request failed or returned an unexpected response.',
+    'Q8': 'The example CALL quote contained invalid or missing cost or payout.',
+    'Q9': 'The example CALL quote had a missing, stale or future market timestamp.',
+    'Q10': 'The example PUT quote request failed or returned an unexpected response.',
+    'Q11': 'The example PUT quote contained invalid or missing cost or payout.',
+    'Q12': 'The example PUT quote had a missing, stale or future market timestamp.',
+    'Q13': 'The quote check encountered an unexpected error.',
+}
 
 
 class QuoteError(Exception):
-    pass
+    def __init__(self, code: str):
+        self.code = code if code in DIAGNOSTICS else 'Q13'
+        super().__init__(DIAGNOSTICS[self.code])
 
 
 def decimal_value(value: object) -> Decimal:
     if isinstance(value, bool) or not isinstance(value, (str, int, float)) or len(str(value)) > 64:
-        raise QuoteError('Invalid numeric value.')
+        raise ValueError('Invalid numeric value.')
     try:
         number = Decimal(str(value))
         if not number.is_finite() or abs(number) > Decimal('1000000'):
             raise ValueError
         return number
     except (InvalidOperation, ValueError):
-        raise QuoteError('Invalid numeric value.') from None
+        raise ValueError('Invalid numeric value.') from None
+
+
+def checked_request(ws, payload: dict, req_id: int, kind: str, code: str) -> dict:
+    try:
+        return request(ws, payload, req_id, kind)
+    except Exception:
+        # No exception details: even connection errors can contain sensitive URLs.
+        raise QuoteError(code) from None
 
 
 def inspect_quotes(ws, account_id: str, clock=time.time) -> list[tuple[str, Decimal, Decimal, int]]:
     """Request fresh price proposals only; the returned IDs are never used."""
-    balance = request(ws, {'balance': 1}, 1, 'balance')
-    if balance.get('loginid') != account_id or balance.get('currency') != 'USD' or decimal_value(balance.get('balance')) < 100:
-        raise QuoteError('Demo account identity or balance could not be verified.')
+    balance = checked_request(ws, {'balance': 1}, 1, 'balance', 'Q5')
+    try:
+        if balance.get('loginid') != account_id or balance.get('currency') != 'USD' or decimal_value(balance.get('balance')) < 100:
+            raise ValueError
+    except ValueError:
+        raise QuoteError('Q6') from None
     quotes = []
-    for req_id, direction in ((10, 'CALL'), (11, 'PUT')):
-        proposal = request(ws, {'proposal': 1, 'amount': 1, 'basis': 'stake',
-                                'contract_type': direction, 'currency': 'USD', 'duration': 5,
-                                'duration_unit': 'm', 'underlying_symbol': 'frxEURUSD'}, req_id, 'proposal')
-        ask, payout = decimal_value(proposal.get('ask_price')), decimal_value(proposal.get('payout'))
+    for req_id, direction, request_code, price_code, time_code in (
+            (10, 'CALL', 'Q7', 'Q8', 'Q9'), (11, 'PUT', 'Q10', 'Q11', 'Q12')):
+        proposal = checked_request(ws, {'proposal': 1, 'amount': 1, 'basis': 'stake',
+                                        'contract_type': direction, 'currency': 'USD', 'duration': 5,
+                                        'duration_unit': 'm', 'underlying_symbol': 'frxEURUSD'},
+                                   req_id, 'proposal', request_code)
+        try:
+            ask, payout = decimal_value(proposal.get('ask_price')), decimal_value(proposal.get('payout'))
+            if not Decimal(0) < ask <= STAKE or payout <= 0:
+                raise ValueError
+        except ValueError:
+            raise QuoteError(price_code) from None
         timestamp = proposal.get('spot_time')
         now = int(clock())
-        if (not Decimal(0) < ask <= STAKE or payout <= 0 or type(timestamp) is not int
-                or not now - 60 <= timestamp <= now + 5):
-            raise QuoteError('The demo quote failed validation.')
+        if type(timestamp) is not int or not now - 60 <= timestamp <= now + 5:
+            raise QuoteError(time_code)
         quotes.append((direction, ask, payout, timestamp))
     return quotes
 
@@ -61,19 +98,31 @@ def main() -> int:
     except ImportError:
         print('The demo connection dependency is missing.', file=sys.stderr)
         return 2
+    stage = 'Q1'
     try:
-        account = validate_account(demo_accounts(app_id, token))
+        accounts = demo_accounts(app_id, token)
+        stage = 'Q2'
+        account = validate_account(accounts)
+        stage = 'Q3'
         url = demo_socket_url(get_demo_socket_url(app_id, token, account['account_id']))
+        stage = 'Q4'
         ws = websocket.create_connection(url, timeout=15, redirect_limit=0)
         try:
             if ws.handshake_response.status != 101:
-                raise QuoteError('Demo session was not confirmed.')
+                raise QuoteError('Q4')
+            stage = 'Q13'
             quotes = inspect_quotes(ws, account['account_id'])
         finally:
-            ws.close()
-    except (AccountError, DemoError, QuoteError, OSError, websocket.WebSocketException):
+            try:
+                ws.close()
+            except Exception:
+                pass
+    except QuoteError as exc:
+        print(f'{exc.code}: {DIAGNOSTICS[exc.code]} No orders were sent.', file=sys.stderr)
+        return 2
+    except Exception:
         # Do not print account identifiers, session URLs, server bodies or tokens.
-        print('Demo quote check failed. No orders were sent. Check demo access and product availability.', file=sys.stderr)
+        print(f'{stage}: {DIAGNOSTICS[stage]} No orders were sent.', file=sys.stderr)
         return 2
     print('Demo EUR/USD five-minute options, $1 virtual stake, read-only quote snapshots:')
     for direction, ask, payout, timestamp in quotes:

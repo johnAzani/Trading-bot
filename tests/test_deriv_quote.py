@@ -4,8 +4,8 @@ import json
 import os
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 
-from forex_bot.deriv_demo import DemoError
 from forex_bot.deriv_quote import QuoteError, decimal_value, inspect_quotes, main
 
 NOW = 1700000000
@@ -50,13 +50,75 @@ class QuoteTests(unittest.TestCase):
             self.assertFalse(any('buy' in x or 'sell' in x for x in ws.sent))
 
     def test_rejection_does_not_leak_response(self):
-        with self.assertRaises(DemoError) as error:
+        with self.assertRaises(QuoteError) as error:
             inspect_quotes(Socket(rejection=True), 'D1', lambda: NOW)
+        self.assertEqual(error.exception.code, 'Q7')
         self.assertNotIn('SECRET RESPONSE', str(error.exception))
+
+    def test_safe_stage_specific_errors(self):
+        for ws, clock, expected in [(Socket(wrong_account=True), lambda: NOW, 'Q6'),
+                                    (Socket(bad_quote='NaN'), lambda: NOW, 'Q8'),
+                                    (Socket(), lambda: NOW+61, 'Q9')]:
+            with self.subTest(expected=expected), self.assertRaises(QuoteError) as error:
+                inspect_quotes(ws, 'D1', clock)
+            self.assertEqual(error.exception.code, expected)
+
+        class PutFailure(Socket):
+            def recv(self):
+                if self.sent[-1].get('contract_type') == 'PUT':
+                    raise OSError('SECRET session URL')
+                return super().recv()
+        ws = PutFailure()
+        with self.assertRaises(QuoteError) as error:
+            inspect_quotes(ws, 'D1', lambda: NOW)
+        self.assertEqual(error.exception.code, 'Q10')
+        self.assertNotIn('SECRET', str(error.exception))
+        self.assertFalse(any('buy' in item or 'sell' in item for item in ws.sent))
+
+    def test_put_validation_has_distinct_codes(self):
+        class BadPut(Socket):
+            def __init__(self, field, value):
+                super().__init__()
+                self.field, self.value = field, value
+            def recv(self):
+                data = json.loads(super().recv())
+                if self.sent[-1].get('contract_type') == 'PUT':
+                    data['proposal'][self.field] = self.value
+                return json.dumps(data)
+        for field, value, expected in [('payout',None,'Q11'), ('spot_time',NOW-61,'Q12')]:
+            with self.subTest(expected=expected), self.assertRaises(QuoteError) as error:
+                inspect_quotes(BadPut(field,value),'D1',lambda: NOW)
+            self.assertEqual(error.exception.code,expected)
+
+    def test_main_masks_exception_at_each_connection_stage(self):
+        import forex_bot.deriv_quote as module
+        env = {'GITHUB_ACTIONS':'true', 'GITHUB_REF':'refs/heads/main',
+               'DERIV_APP_ID':'secret_app', 'DERIV_API_TOKEN':'secret_token'}
+        account = {'account_id':'D1','currency':'USD','balance':1000}
+        ws = Socket()
+        ws.handshake_response = SimpleNamespace(status=101)
+        ws.close = lambda: None
+        fake_websocket = SimpleNamespace(create_connection=lambda *a, **kw: ws)
+        cases = [('demo_accounts','Q1'), ('validate_account','Q2'), ('get_demo_socket_url','Q3'),
+                 ('demo_socket_url','Q3'), ('inspect_quotes','Q13')]
+        for function, code in cases:
+            with self.subTest(code=code, function=function), patch.dict(os.environ,env,clear=True), \
+                 patch.dict('sys.modules', {'websocket':fake_websocket}), \
+                 patch.object(module,'demo_accounts',return_value=[account]), \
+                 patch.object(module,'validate_account',return_value=account), \
+                 patch.object(module,'get_demo_socket_url',return_value='safe-url'), \
+                 patch.object(module,'demo_socket_url',return_value='safe-url'), \
+                 patch.object(module,function,side_effect=Exception('secret_token SECRET session URL')), \
+                 contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(main(),2)
+                self.assertIn(code + ':',stderr.getvalue())
+                self.assertNotIn('SECRET',stderr.getvalue())
+                self.assertNotIn('secret_token',stderr.getvalue())
+                self.assertIn('No orders were sent',stderr.getvalue())
 
     def test_decimal_checks_and_environment_gate(self):
         for value in (None, True, 'nan', float('inf'), '1000001'):
-            with self.subTest(value=value), self.assertRaises(QuoteError):
+            with self.subTest(value=value), self.assertRaises(ValueError):
                 decimal_value(value)
         with patch.dict(os.environ, {}, clear=True), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(main(), 2)

@@ -10,6 +10,9 @@ requests = [
     ('proposal_eurusd_call_1usd_5m', {'proposal':1,'amount':1,'basis':'stake','contract_type':'CALL','currency':'USD','duration':5,'duration_unit':'m','underlying_symbol':'frxEURUSD'}),
     ('proposal_eurusd_put_1usd_5m', {'proposal':1,'amount':1,'basis':'stake','contract_type':'PUT','currency':'USD','duration':5,'duration_unit':'m','underlying_symbol':'frxEURUSD'}),
     ('proposal_eurusd_call_10usd_5m', {'proposal':1,'amount':10,'basis':'stake','contract_type':'CALL','currency':'USD','duration':5,'duration_unit':'m','underlying_symbol':'frxEURUSD'}),
+    ('proposal_eurusd_call_1usd_14m', {'proposal':1,'amount':1,'basis':'stake','contract_type':'CALL','currency':'USD','duration':14,'duration_unit':'m','underlying_symbol':'frxEURUSD'}),
+    ('proposal_eurusd_call_1usd_15m', {'proposal':1,'amount':1,'basis':'stake','contract_type':'CALL','currency':'USD','duration':15,'duration_unit':'m','underlying_symbol':'frxEURUSD'}),
+    ('proposal_eurusd_put_1usd_15m', {'proposal':1,'amount':1,'basis':'stake','contract_type':'PUT','currency':'USD','duration':15,'duration_unit':'m','underlying_symbol':'frxEURUSD'}),
     ('proposal_eurusd_call_1usd_1h', {'proposal':1,'amount':1,'basis':'stake','contract_type':'CALL','currency':'USD','duration':1,'duration_unit':'h','underlying_symbol':'frxEURUSD'}),
     ('proposal_volatility_call_1usd_5m', {'proposal':1,'amount':1,'basis':'stake','contract_type':'CALL','currency':'USD','duration':5,'duration_unit':'m','underlying_symbol':'R_100'}),
 ]

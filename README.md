@@ -2,6 +2,14 @@
 
 An offline EUR/USD simulator plus optional Deriv demo-only GitHub Actions workflows. The simulator reads bid/ask quotes from a CSV; the separate experimental demo workflow can submit a virtual-funds options contract only after explicit manual opt-in. There is **no live-trading mode**. Forex-based fixed-duration options are not the same as forex CFD positions, and demo results do not predict profits or live performance.
 
+## Phone-friendly GitHub Pages dashboard
+
+The static dashboard in `docs/` gives you links to run the existing manual GitHub Actions workflows, view the journal, and review recent **public** workflow-run status. It does not itself run Python, place trades, access Deriv, store credentials, or control the account. The status is not a live account or position display; open a run's log to see what actually happened. The dashboard requires internet access to load GitHub activity, and links continue to work if that request is unavailable. The dashboard and anything published through GitHub Pages are public: never put tokens or account information in `docs/`.
+
+To publish on GitHub Pages, open repository **Settings → Pages**. Under **Build and deployment**, choose **Deploy from a branch**, select `main` and `/docs`, then save. After GitHub completes the Pages deployment, the expected address is `https://johnazani.github.io/Trading-bot/` (the actual address appears in Settings → Pages). Open the dashboard on your phone. To use any workflow link, sign in to GitHub; click **Run workflow**, select `main`, and explicitly confirm the demo trade if you intend to place one. A run with no crossover sends no order. A successful status does not prove an order was placed or settled. If an order outcome is unclear, do not retry blindly; inspect the journal and Deriv transaction history first. Nothing on Pages runs continuously or on a schedule. See the detailed demo workflow and safety section below.
+
+For local preview, run `python -m http.server 8000 --directory docs` and visit `http://localhost:8000/` on the same computer.
+
 ## Get started
 
 Requires Python 3.10 or newer; no packages or paid services are needed for the offline simulator. The optional cTrader connection check has a separate free dependency.

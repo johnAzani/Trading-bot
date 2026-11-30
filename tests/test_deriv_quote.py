@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 
-from forex_bot.deriv_quote import QuoteError, decimal_value, inspect_quotes, main
+from forex_bot.deriv_quote import QuoteError, decimal_value, inspect_quotes, main, proposal_request
 
 NOW = 1700000000
 
@@ -54,6 +54,56 @@ class QuoteTests(unittest.TestCase):
             inspect_quotes(Socket(rejection=True), 'D1', lambda: NOW)
         self.assertEqual(error.exception.code, 'Q7')
         self.assertNotIn('SECRET RESPONSE', str(error.exception))
+
+    def test_quote_response_failure_categories_are_safe(self):
+        class ResponseSocket:
+            def __init__(self, response):
+                self.response = response
+                self.sent = []
+            def send(self, payload):
+                self.sent.append(json.loads(payload))
+            def recv(self):
+                if isinstance(self.response, Exception):
+                    raise self.response
+                return self.response
+        examples = [
+            ({'req_id':10,'error':{'code':'ContractBuyValidationError','subcode':'InvalidMinStake','message':'SECRET'}}, 'min_stake'),
+            ({'req_id':10,'error':{'code':'MarketIsClosed','message':'SECRET'}}, 'closed'),
+            ({'req_id':10,'error':{'code':'SECRET_TOKEN','message':'SECRET'}}, 'rejected'),
+            ({'req_id':10,'msg_type':'proposal','proposal':None}, 'malformed'),
+            ({'req_id':11,'msg_type':'proposal','proposal':{}}, 'unmatched'),
+        ]
+        for response, reason in examples:
+            ws = ResponseSocket(json.dumps(response))
+            with self.subTest(reason=reason), self.assertRaises(QuoteError) as error:
+                proposal_request(ws, {'proposal':1},10,'Q7')
+            self.assertEqual(error.exception.reason, reason)
+            self.assertNotIn('SECRET',str(error.exception))
+            self.assertEqual(ws.sent,[{'proposal':1,'req_id':10}])
+        for response, reason in [('not json SECRET','malformed'), (OSError('SECRET_URL'),'network')]:
+            with self.subTest(reason=reason), self.assertRaises(QuoteError) as error:
+                proposal_request(ResponseSocket(response), {'proposal':1},10,'Q7')
+            self.assertEqual(error.exception.reason,reason)
+            self.assertNotIn('SECRET',str(error.exception))
+
+    def test_main_only_displays_fixed_reason_not_exception_details(self):
+        import forex_bot.deriv_quote as module
+        env = {'GITHUB_ACTIONS':'true', 'GITHUB_REF':'refs/heads/main',
+               'DERIV_APP_ID':'secret_app', 'DERIV_API_TOKEN':'secret_token'}
+        account = {'account_id':'D1','currency':'USD','balance':1000}
+        ws = SimpleNamespace(handshake_response=SimpleNamespace(status=101),close=lambda:None)
+        fake_websocket = SimpleNamespace(create_connection=lambda *args, **kwargs: ws)
+        with patch.dict(os.environ,env,clear=True), patch.dict('sys.modules',{'websocket':fake_websocket}), \
+             patch.object(module,'demo_accounts',return_value=[account]), \
+             patch.object(module,'validate_account',return_value=account), \
+             patch.object(module,'get_demo_socket_url',return_value='safe-url'), \
+             patch.object(module,'demo_socket_url',return_value='safe-url'), \
+             patch.object(module,'inspect_quotes',side_effect=QuoteError('Q7','min_stake')), \
+             contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(main(),2)
+            self.assertIn('Q7:',stderr.getvalue())
+            self.assertIn('minimum-stake',stderr.getvalue())
+            self.assertNotIn('secret_token',stderr.getvalue())
 
     def test_safe_stage_specific_errors(self):
         for ws, clock, expected in [(Socket(wrong_account=True), lambda: NOW, 'Q6'),

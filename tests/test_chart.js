@@ -60,3 +60,26 @@ test('connects read-only, plots history and ticks, reports stale and errors', ()
   nodes['chart-reconnect'].click();
   assert.equal(sockets.length, 2);
 });
+
+test('requests candle replay separately using only public data', () => {
+  const ids = ['chart-status', 'chart-price', 'chart-time', 'chart-start', 'chart-end', 'chart-placeholder', 'chart-line', 'chart-area', 'chart-point', 'chart-reconnect', 'chart-high', 'chart-low'];
+  const nodes = Object.fromEntries(ids.map(id => [id, {setAttribute() {}, addEventListener() {}}]));
+  let socket, received, failed = false;
+  class FakeSocket {
+    static CONNECTING = 0; static OPEN = 1;
+    constructor() { socket = this; this.readyState = 0; this.sent = []; }
+    send(x) { this.sent.push(JSON.parse(x)); }
+    close() { if (this.onclose) this.onclose(); }
+  }
+  const window = {strategyChart: {handleCandles: data => {received = data;}, unavailable: () => {failed = true;}, updateStatus() {}}};
+  vm.runInNewContext(fs.readFileSync('docs/chart.js', 'utf8'), {document: {getElementById: id => nodes[id]}, window, WebSocket: FakeSocket, Date, Map, Math, Number, JSON, String, setInterval() {}, setTimeout() {}, clearTimeout() {}});
+  socket.readyState = 1; socket.onopen();
+  assert.equal(socket.sent.length, 3);
+  assert.equal(socket.sent[2].style, 'candles');
+  assert.equal(socket.sent[2].granularity, 300);
+  assert.equal(socket.sent[2].ticks_history, 'frxEURUSD');
+  socket.onmessage({data: JSON.stringify({req_id: 3, msg_type: 'candles', candles: [{epoch: 300, close: 1}]})});
+  assert.equal(received[0].close, 1);
+  socket.onclose();
+  assert.equal(failed, true);
+});

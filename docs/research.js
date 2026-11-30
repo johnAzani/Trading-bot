@@ -2,11 +2,11 @@
 
 // Public-data research only. Nothing in this file sends authentication or orders.
 (function () {
-  const PERIOD = 300, WARMUP = 25, MAX_CANDLES = 5000;
+  const PERIOD = 300, WARMUP = 25, MAX_PAGE_CANDLES = 5000, MAX_TOTAL_CANDLES = 27000, MAX_PAGES = 16;
   const source = typeof module !== 'undefined' && module.exports ? require('./strategy.js') : {completedCandles, findSignals};
 
   function bounds(now, days) {
-    if (!Number.isFinite(now) || ![7, 14].includes(days)) throw new Error('Invalid study window');
+    if (!Number.isFinite(now) || ![7, 14, 30, 90].includes(days)) throw new Error('Invalid study window');
     const end = Math.floor(now / PERIOD) * PERIOD;
     const start = end - days * 86400;
     if (start <= WARMUP * PERIOD) throw new Error('Invalid clock');
@@ -24,7 +24,7 @@
   }
   function analyze(raw, now, days) {
     const period = bounds(now, days);
-    if (!Array.isArray(raw) || raw.length > MAX_CANDLES) throw new Error('Invalid candle response');
+    if (!Array.isArray(raw) || raw.length > MAX_TOTAL_CANDLES) throw new Error('Invalid candle response');
     const normalized = source.completedCandles(raw, period.end);
     const candles = normalized.filter(c => c.epoch >= period.start && c.epoch + PERIOD <= period.end);
     // Restrict the source to the requested warm-up and study period. The last
@@ -71,33 +71,39 @@
 
   const el = id => document.getElementById(id);
   const utc = epoch => new Date(epoch * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-  let report = null;
-  function readPublicCandles(period) {
+  let report = null, controller = null;
+  function readPublicCandles(period, signal) {
     return new Promise((resolve, reject) => {
-      let ws, finished = false, timer, cursor = period.end, requestId = 0, pages = 0;
+      let ws, finished = false, timer, overallTimer, cursor = period.end, requestId = 0, pages = 0;
       const collected = new Map();
+      const onAbort = () => finish(new Error('Study cancelled.'));
       function finish(error, data) {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
+        clearTimeout(overallTimer);
+        signal.removeEventListener('abort', onAbort);
         if (ws) { ws.onclose = null; ws.close(); }
         if (error) reject(error); else resolve(data);
       }
       function requestPage() {
         if (finished) return;
-        if (cursor <= period.requestStart || pages >= 4) {
-          finish(null, [...collected.values()].sort((a, b) => a.epoch - b.epoch));
+        if (cursor <= period.requestStart || pages >= MAX_PAGES) {
+          finish(null, {candles: [...collected.values()].sort((a, b) => a.epoch - b.epoch), limitReached: pages >= MAX_PAGES && cursor > period.requestStart});
           return;
         }
         pages++; requestId++;
-        el('study-status').textContent = `Requesting public EUR/USD history · page ${pages} of up to 4…`;
+        el('study-status').textContent = `Requesting public EUR/USD history · page ${pages} of up to ${MAX_PAGES}…`;
         try {
-          ws.send(JSON.stringify({ticks_history: 'frxEURUSD', start: period.requestStart, end: String(cursor), count: MAX_CANDLES, style: 'candles', granularity: PERIOD, req_id: requestId}));
+          ws.send(JSON.stringify({ticks_history: 'frxEURUSD', start: period.requestStart, end: String(cursor), count: MAX_PAGE_CANDLES, style: 'candles', granularity: PERIOD, req_id: requestId}));
           clearTimeout(timer);
           timer = setTimeout(() => finish(new Error('The data request timed out. Please try again.')), 25000);
         } catch (_) { finish(new Error('Could not send the market-data request.')); }
       }
       try {
+        signal.addEventListener('abort', onAbort, {once: true});
+        if (signal.aborted) { onAbort(); return; }
+        overallTimer = setTimeout(() => finish(new Error('The study took too long. Please try again.')), 120000);
         ws = new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');
         timer = setTimeout(() => finish(new Error('The data request timed out. Please try again.')), 25000);
         ws.onopen = requestPage;
@@ -106,7 +112,7 @@
           try { data = JSON.parse(event.data); } catch (_) { finish(new Error('Deriv returned unreadable data.')); return; }
           if (!data || data.req_id !== requestId) return;
           if (data.error) { finish(new Error('Deriv could not provide the requested history. Try a shorter window later.')); return; }
-          if (data.msg_type !== 'candles' || !Array.isArray(data.candles) || data.candles.length > MAX_CANDLES) { finish(new Error('Deriv returned an unexpected history response.')); return; }
+          if (data.msg_type !== 'candles' || !Array.isArray(data.candles) || data.candles.length > MAX_PAGE_CANDLES) { finish(new Error('Deriv returned an unexpected history response.')); return; }
           clearTimeout(timer);
           let earliest = cursor;
           for (const candle of data.candles) {
@@ -118,18 +124,18 @@
               if (!collected.has(candle.epoch)) collected.set(candle.epoch, candle);
             }
           }
-          if (collected.size > MAX_CANDLES) { finish(new Error('Deriv returned an unexpected history response.')); return; }
+          if (collected.size > MAX_TOTAL_CANDLES) { finish(new Error('Deriv returned an unexpected history response.')); return; }
           // A first off-grid partial candle within one interval of the requested
           // start cannot hide an earlier complete aligned candle in the window.
           if (earliest >= cursor || earliest <= period.requestStart + PERIOD) {
-            finish(null, [...collected.values()].sort((a, b) => a.epoch - b.epoch));
+            finish(null, {candles: [...collected.values()].sort((a, b) => a.epoch - b.epoch), limitReached: false});
             return;
           }
           // Only request older history to a full candle boundary. An off-grid
           // boundary could otherwise return a partially formed earlier candle.
           const nextCursor = Math.ceil(earliest / PERIOD) * PERIOD;
           if (nextCursor >= cursor) {
-            finish(null, [...collected.values()].sort((a, b) => a.epoch - b.epoch));
+            finish(null, {candles: [...collected.values()].sort((a, b) => a.epoch - b.epoch), limitReached: false});
             return;
           }
           cursor = nextCursor;
@@ -179,19 +185,24 @@
   }
   el('study-run').addEventListener('click', async () => {
     const button = el('study-run'); button.disabled = true; report = null;
+    controller = new AbortController();
+    el('study-cancel').hidden = false;
     el('study-results').hidden = true;
     el('study-status').textContent = 'Requesting public EUR/USD candles from Deriv…';
     try {
       const now = Math.floor(Date.now() / 1000), days = Number(el('study-days').value), period = bounds(now, days);
-      const data = await readPublicCandles(period);
-      report = analyze(data, now, days);
+      const data = await readPublicCandles(period, controller.signal);
+      report = analyze(data.candles, now, days);
       render(report);
+      if (data.limitReached) el('coverage-warning').textContent += ' The 16-page request limit was reached before the start of the window; earlier history may be missing.';
       el('study-status').textContent = !report.candleCount ? 'No completed candles were returned for the selected window.' : report.unobserved ? 'Study complete, but some requested time slots have no candle. Review coverage before interpreting results.' : 'Study complete. Review the returned dates and data-quality notes.';
     } catch (error) {
-      const messages = new Set(['The data request timed out. Please try again.', 'Could not send the market-data request.', 'Deriv returned unreadable data.', 'Deriv could not provide the requested history. Try a shorter window later.', 'Deriv returned an unexpected history response.', 'Could not connect to public market data.', 'The market-data connection closed before the response.', 'Could not open the market-data connection.']);
+      const messages = new Set(['Study cancelled.', 'The study took too long. Please try again.', 'The data request timed out. Please try again.', 'Could not send the market-data request.', 'Deriv returned unreadable data.', 'Deriv could not provide the requested history. Try a shorter window later.', 'Deriv returned an unexpected history response.', 'Could not connect to public market data.', 'The market-data connection closed before the response.', 'Could not open the market-data connection.']);
       el('study-status').textContent = `${messages.has(error.message) ? error.message : 'Candle data failed validation or could not be analyzed.'} No trades were sent.`;
-    } finally { button.disabled = false; }
+    } finally { button.disabled = false; el('study-cancel').hidden = true; controller = null; }
   });
+  el('study-cancel').addEventListener('click', () => { if (controller) controller.abort(); });
+  window.addEventListener('pagehide', () => { if (controller) controller.abort(); });
   el('study-download').addEventListener('click', () => {
     if (!report) return;
     const url = URL.createObjectURL(new Blob([csv(report)], {type:'text/csv;charset=utf-8'}));

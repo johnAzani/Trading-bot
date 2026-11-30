@@ -85,3 +85,19 @@ test('off-grid candles prevent next-close comparisons across a break', () => {
   assert.equal(signals[0].direction, 'CALL');
   assert.equal(signals[0].comparison, null);
 });
+
+test('specific status codes distinguish invalid and missing candle data', () => {
+  const ids = ['strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-line','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary','strategy-diagnostic','strategy-retry','chart-reconnect'];
+  const element = () => ({textContent:'', hidden:false, addEventListener(){}, setAttribute(){}, append(){}, replaceChildren(){}});
+  const nodes = Object.fromEntries(ids.map(id => [id, element()]));
+  const window = {};
+  vm.runInNewContext(fs.readFileSync('docs/strategy.js','utf8'), {document:{getElementById:id=>nodes[id],createElement:element,createElementNS:element},window,Date,Number,Math,BigInt});
+  window.strategyChart.handleCandles([{epoch: 300, close: 'bad'}]);
+  assert.match(nodes['strategy-diagnostic'].textContent, /C6:/);
+  window.strategyChart.handleCandles([]);
+  assert.match(nodes['strategy-diagnostic'].textContent, /C7:/);
+  for (const [reason, code] of [['timeout','C1'], ['rejected','C2'], ['unexpected','C3'], ['disconnected','C4'], ['send','C5']]) {
+    window.strategyChart.unavailable(reason);
+    assert.match(nodes['strategy-diagnostic'].textContent, new RegExp(code + ':'));
+  }
+});

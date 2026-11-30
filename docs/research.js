@@ -22,17 +22,37 @@
     }
     return result;
   }
-  function analyze(raw, now, days) {
+  function analyze(raw, now, days, horizonMinutes = 15) {
     const period = bounds(now, days);
+    if (![5, 15].includes(horizonMinutes)) throw new Error('Invalid comparison horizon');
+    const steps = horizonMinutes / 5;
     if (!Array.isArray(raw) || raw.length > MAX_TOTAL_CANDLES) throw new Error('Invalid candle response');
     const normalized = source.completedCandles(raw, period.end);
     const candles = normalized.filter(c => c.epoch >= period.start && c.epoch + PERIOD <= period.end);
     // Restrict the source to the requested warm-up and study period. The last
     // incomplete candle is excluded, so its future close cannot be used.
     const input = normalized.filter(c => c.epoch >= period.requestStart && c.epoch + PERIOD <= period.end);
-    const signals = source.findSignals(input).filter(s => s.time >= period.start && s.time <= period.end);
+    const byEpoch = new Map(input.map(c => [c.epoch, c]));
+    // An off-grid bar inside any target interval can represent a partial bar.
+    // Check the entire interval, including after the last aligned candle open.
+    const offgridIntervals = new Set(raw.filter(c => c && Number.isSafeInteger(c.epoch) && c.epoch % PERIOD !== 0)
+      .map(c => Math.floor(c.epoch / PERIOD) * PERIOD));
+    const signals = source.findSignals(input).filter(s => s.time >= period.start && s.time <= period.end).map(signal => {
+      const origin = byEpoch.get(signal.epoch);
+      let later = null, contiguous = true;
+      // Each future five-minute candle must exist and be contiguous; a market
+      // reopening or skipped off-grid bar makes the outcome unavailable.
+      for (let step = 1; step <= steps; step++) {
+        const candle = byEpoch.get(signal.epoch + step * PERIOD);
+        if (!candle || candle.breakBefore || offgridIntervals.has(candle.epoch)) { contiguous = false; break; }
+        later = candle;
+      }
+      const comparison = !contiguous || !later ? null : later.close > origin.close ? 'Higher'
+        : later.close < origin.close ? 'Lower' : 'Unchanged';
+      return {...signal, comparison, nextPrice: comparison === null ? null : later.price};
+    });
     const early = signals.filter(s => s.time < period.split).map(s =>
-      s.time + PERIOD > period.split ? {...s, comparison: null, nextPrice: null} : s);
+      s.time + horizonMinutes * 60 > period.split ? {...s, comparison: null, nextPrice: null} : s);
     const later = signals.filter(s => s.time >= period.split);
     const daily = new Map();
     for (const signal of signals) {
@@ -46,7 +66,7 @@
     }
     const offgrid = raw.filter(c => c && Number.isSafeInteger(c.epoch) && c.epoch >= period.start && c.epoch < period.end && c.epoch % PERIOD !== 0).length;
     return {
-      ...period, days, signals, totals: countSignals(signals), earlier: countSignals(early), later: countSignals(later),
+      ...period, days, horizonMinutes, signals, totals: countSignals(signals), earlier: countSignals(early), later: countSignals(later),
       daily: [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, values]) => ({day, ...countSignals(values)})),
       candleCount: candles.length, firstClose: candles.length ? candles[0].epoch + PERIOD : null,
       lastClose: candles.length ? candles[candles.length - 1].epoch + PERIOD : null,
@@ -59,10 +79,11 @@
     };
   }
   function csv(report) {
-    const rows = [['signal_time_utc','hypothetical_contract','signal_close','next_candle_close','price_direction_comparison']];
+    const rows = [['signal_time_utc','hypothetical_contract','horizon_minutes','signal_close','target_close_time_utc','target_candle_close','price_direction_comparison']];
     for (const signal of report.signals) rows.push([
-      new Date(signal.time * 1000).toISOString(), signal.direction, signal.price.toFixed(5),
-      signal.nextPrice === null ? '' : signal.nextPrice.toFixed(5), signal.comparison || 'unavailable',
+      new Date(signal.time * 1000).toISOString(), signal.direction, report.horizonMinutes, signal.price,
+      new Date((signal.time + report.horizonMinutes * 60) * 1000).toISOString(),
+      signal.nextPrice === null ? '' : signal.nextPrice, signal.comparison || 'unavailable',
     ]);
     return rows.map(row => row.join(',')).join('\r\n') + '\r\n';
   }
@@ -150,7 +171,7 @@
   function show(value) { return value === null ? 'Not returned' : utc(value); }
   function splitText(stats) { return `${stats.total} signals · ${stats.matched} with · ${stats.opposite} against · ${stats.flat} flat · ${stats.unavailable} unavailable`; }
   function render(r) {
-    el('study-requested').textContent = `Requested ${r.days} calendar days ending ${utc(r.end)}.`;
+    el('study-requested').textContent = `Requested ${r.days} calendar days ending ${utc(r.end)} · ${r.horizonMinutes}-minute close comparison.`;
     el('coverage-warning').textContent = !r.candleCount
       ? 'No completed candles returned. This study cannot assess the requested window.'
       : r.unobserved
@@ -166,7 +187,7 @@
     el('quality-missing').textContent = r.unobserved;
     el('quality-gaps').textContent = r.gaps;
     el('quality-offgrid').textContent = r.offgrid;
-    el('study-split').textContent = `Time boundary: ${utc(r.split)} (UTC). Earlier signals whose next close crosses this boundary are unavailable for the split comparison.`;
+    el('study-split').textContent = `Time boundary: ${utc(r.split)} (UTC). Earlier signals whose target close is after this boundary are unavailable for the split comparison.`;
     el('split-earlier').textContent = `${r.earlierCandles} candles · ${splitText(r.earlier)}`;
     el('split-later').textContent = `${r.laterCandles} candles · ${splitText(r.later)}`;
     const table = el('study-daily'); table.replaceChildren();
@@ -190,9 +211,10 @@
     el('study-results').hidden = true;
     el('study-status').textContent = 'Requesting public EUR/USD candles from Deriv…';
     try {
-      const now = Math.floor(Date.now() / 1000), days = Number(el('study-days').value), period = bounds(now, days);
+      const now = Math.floor(Date.now() / 1000), days = Number(el('study-days').value), horizon = Number(el('study-horizon').value), period = bounds(now, days);
+      if (![5, 15].includes(horizon)) throw new Error('Invalid comparison horizon');
       const data = await readPublicCandles(period, controller.signal);
-      report = analyze(data.candles, now, days);
+      report = analyze(data.candles, now, days, horizon);
       render(report);
       if (data.limitReached) el('coverage-warning').textContent += ' The 16-page request limit was reached before the start of the window; earlier history may be missing.';
       el('study-status').textContent = !report.candleCount ? 'No completed candles were returned for the selected window.' : report.unobserved ? 'Study complete, but some requested time slots have no candle. Review coverage before interpreting results.' : 'Study complete. Review the returned dates and data-quality notes.';
@@ -206,7 +228,7 @@
   el('study-download').addEventListener('click', () => {
     if (!report) return;
     const url = URL.createObjectURL(new Blob([csv(report)], {type:'text/csv;charset=utf-8'}));
-    const link = document.createElement('a'); link.href = url; link.download = `eurusd-signal-study-${report.days}d.csv`;
+    const link = document.createElement('a'); link.href = url; link.download = `eurusd-signal-study-${report.days}d-${report.horizonMinutes}min.csv`;
     document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 })();

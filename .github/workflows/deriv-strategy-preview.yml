@@ -1,0 +1,22 @@
+name: Deriv strategy preview
+
+# Manual only; public market data, no credentials and no trading access.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out project
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install public-data dependency
+        run: python3 -m pip install websocket-client==1.9.0
+      - name: Preview strategy
+        run: python3 -m forex_bot.deriv_signal

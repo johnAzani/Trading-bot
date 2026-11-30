@@ -1,0 +1,20 @@
+name: Temporary browser chart diagnostic
+on:
+  push:
+    branches: [arena/60e5c30e-trading-bot]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install browser driver
+        run: npm install --prefix "$RUNNER_TEMP/diagnostic" --no-save playwright-core@1.56.1
+      - name: Check published chart
+        env:
+          NODE_PATH: ${{ runner.temp }}/diagnostic/node_modules
+        run: node .github/browser-diagnostic-temporary.cjs

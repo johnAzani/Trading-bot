@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#111b19">
   <meta name="description" content="A manual, demo-only trading control room for the Deriv bot.">
   <title>Fieldnote | Demo trading desk</title>
-  <link rel="stylesheet" href="styles.css?v=2">
-  <script src="app.js?v=2" defer></script>
-  <script src="strategy.js?v=3" defer></script>
-  <script src="chart.js?v=2" defer></script>
+  <link rel="stylesheet" href="styles.css?v=4">
+  <script src="app.js?v=4" defer></script>
+  <script src="strategy.js?v=4" defer></script>
+  <script src="chart.js?v=4" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -50,7 +50,8 @@
         </section>
 
         <section class="market-panel strategy-panel" id="strategy" aria-labelledby="strategy-title">
-          <div class="market-top"><div><p class="eyebrow dark"><span></span> HISTORICAL SIGNAL REPLAY</p><h2 id="strategy-title">Where signals appeared<span class="heading-dot">.</span></h2><p class="market-description">5 / 20 SMA crossover · completed 5-minute EUR/USD candles</p></div><span id="strategy-status" class="chart-status waiting" role="status">Loading candles…</span></div>
+          <div class="market-top"><div><p class="eyebrow dark"><span></span> HISTORICAL SIGNAL REPLAY</p><h2 id="strategy-title">Where signals appeared<span class="heading-dot">.</span></h2><p class="market-description">5 / 20 SMA crossover · completed 5-minute EUR/USD candles</p></div><div class="market-controls"><span id="strategy-status" class="chart-status waiting" role="status">Loading candles…</span><button id="strategy-retry" class="chart-reconnect" type="button">Retry candles</button></div></div>
+          <p class="strategy-diagnostic" id="strategy-diagnostic" aria-live="polite">Chart version 4 · Connecting to public candle data.</p>
           <div class="strategy-summary"><div><span class="market-price-label">LATEST COMPLETED CANDLE</span><strong id="strategy-latest">—</strong></div><div><span class="market-price-label">LATEST CROSSOVER</span><strong id="strategy-signal">—</strong></div></div>
           <div class="strategy-legend"><span><i class="legend-line"></i> Candle close</span><span><i class="legend-call">↑</i> Hypothetical CALL buy</span><span><i class="legend-put">↓</i> Hypothetical PUT buy</span></div>
           <div class="strategy-chart-wrap"><svg id="strategy-chart" viewBox="0 0 800 260" preserveAspectRatio="none" role="img" aria-label="Five-minute candle closes with hypothetical crossover markers"><g class="chart-grid"><line x1="0" y1="35" x2="800" y2="35"/><line x1="0" y1="100" x2="800" y2="100"/><line x1="0" y1="165" x2="800" y2="165"/><line x1="0" y1="230" x2="800" y2="230"/></g><path id="strategy-line" fill="none" stroke="#719f53" stroke-width="2" vector-effect="non-scaling-stroke"/><g id="strategy-markers"></g></svg><div class="chart-price-axis" aria-hidden="true"><span id="strategy-high">—</span><span id="strategy-low">—</span></div><div id="strategy-placeholder" class="chart-placeholder">Waiting for completed candles…</div></div>

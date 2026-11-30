@@ -83,7 +83,8 @@ if (typeof document !== 'undefined') {
     if (candleRequest !== null && data.req_id === candleRequest && typeof window !== 'undefined' && window.strategyChart) {
       clearTimeout(candleTimer);
       candleRequest = null;
-      if (data.error || data.msg_type !== 'candles') window.strategyChart.unavailable();
+      if (data.error) window.strategyChart.unavailable('rejected');
+      else if (data.msg_type !== 'candles') window.strategyChart.unavailable('unexpected');
       else window.strategyChart.handleCandles(data.candles);
     }
     if (data.error && data.req_id === 2) {
@@ -137,14 +138,14 @@ if (typeof document !== 'undefined') {
         clearTimeout(candleTimer);
         candleRequest = null;
         connected = false; updateStatus();
-        if (typeof window !== 'undefined' && window.strategyChart) window.strategyChart.unavailable();
+        if (typeof window !== 'undefined' && window.strategyChart) window.strategyChart.unavailable('disconnected');
         if (!points.length) placeholder.textContent = 'Connection lost. Trying again…';
         const delay = Math.min(30000, 2000 * 2 ** Math.min(attempt++, 4));
         retryTimer = setTimeout(connect, delay);
       };
     } catch (_) {
       connected = false; setStatus('Feed unavailable', 'offline');
-      if (typeof window !== 'undefined' && window.strategyChart) window.strategyChart.unavailable();
+      if (typeof window !== 'undefined' && window.strategyChart) window.strategyChart.unavailable('disconnected');
       placeholder.textContent = 'Market data unavailable. Try reconnecting later.';
     }
   }
@@ -157,12 +158,12 @@ if (typeof document !== 'undefined') {
         candleTimer = setTimeout(() => {
           if (candleRequest === requestId) {
             candleRequest = null;
-            window.strategyChart.unavailable();
+            window.strategyChart.unavailable('timeout');
           }
         }, 15000);
       } catch (_) {
         candleRequest = null;
-        window.strategyChart.unavailable();
+        window.strategyChart.unavailable('send');
       }
     }
   }

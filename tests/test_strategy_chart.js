@@ -43,8 +43,8 @@ test('next close is a price comparison only; gaps do not produce signals or exit
 });
 
 test('renders hypothetical markers, next close and no secret access', () => {
-  const ids = ['strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-line','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary'];
-  const element = () => ({textContent: '', hidden: false, children: [], attrs: {}, setAttribute(k,v) {this.attrs[k] = v;}, append(...items) {this.children.push(...items);}, replaceChildren(...items) {this.children = items;}});
+  const ids = ['strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-line','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary','strategy-diagnostic','strategy-retry','chart-reconnect'];
+  const element = () => ({textContent: '', hidden: false, children: [], attrs: {}, setAttribute(k,v) {this.attrs[k] = v;}, addEventListener(event, fn) {this['on' + event] = fn;}, click() {this.clicked = true; if (this.onclick) this.onclick();}, append(...items) {this.children.push(...items);}, replaceChildren(...items) {this.children = items;}});
   const nodes = Object.fromEntries(ids.map(id => [id, element()]));
   const window = {};
   const context = {document: {getElementById: id => nodes[id], createElement: element, createElementNS: element}, window, Date, Number, Math, BigInt};
@@ -58,8 +58,11 @@ test('renders hypothetical markers, next close and no secret access', () => {
   assert.match(nodes['replay-summary'].textContent, /1 direction matched/);
   assert.equal(nodes['signal-list'].children[0].children[0].textContent, '↑ CALL');
   assert.match(nodes['signal-list'].children[0].children[2].textContent, /Next close 4.00000 · higher/);
-  window.strategyChart.unavailable();
+  window.strategyChart.unavailable('timeout');
   assert.equal(nodes['strategy-status'].textContent, 'Candles unavailable');
+  assert.match(nodes['strategy-diagnostic'].textContent, /C1:/);
+  nodes['strategy-retry'].click();
+  assert.equal(nodes['chart-reconnect'].clicked, true);
 });
 
 test('skips off-grid market-opening candles without crossing the break', () => {

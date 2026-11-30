@@ -84,6 +84,15 @@ if (typeof document !== 'undefined') {
   const utc = epoch => new Date(epoch * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const axis = epoch => new Date(epoch * 1000).toISOString().slice(5, 16).replace('T', ' ');
   let lastCloseTime = null, available = null;
+  const explanations = {
+    timeout: 'C1: No candle response in 15 seconds. Tap Retry candles.',
+    rejected: 'C2: Deriv rejected the candle request. Tap Retry candles.',
+    unexpected: 'C3: Deriv returned an unexpected response. Tap Retry candles.',
+    disconnected: 'C4: Market connection lost. Tap Retry candles.',
+    send: 'C5: Could not send the request. Tap Retry candles.',
+    invalid: 'C6: Candle data failed validation. Tap Retry candles.',
+    empty: 'C7: No completed candles returned. Try again later.',
+  };
   function setStatus(text, cls) { const node = el('strategy-status'); node.textContent = text; node.className = `chart-status ${cls}`; }
   function updateStatus() {
     if (available === null) { setStatus('Loading candles…', 'waiting'); return; }
@@ -91,12 +100,24 @@ if (typeof document !== 'undefined') {
     if (!lastCloseTime || Date.now() / 1000 - lastCloseTime > 600) { setStatus('Historical data · stale', 'waiting'); return; }
     setStatus('Recent candles', 'live');
   }
+  function unavailable(reason = 'unexpected') {
+    available = false;
+    updateStatus();
+    const message = explanations[reason] || explanations.unexpected;
+    el('strategy-diagnostic').textContent = `Chart version 4 · ${message}`;
+    if (!lastCloseTime) {
+      el('strategy-placeholder').hidden = false;
+      el('strategy-placeholder').textContent = message;
+      el('signal-list').textContent = 'Candle data unavailable.';
+    }
+  }
   function handleCandles(data) {
     let candles;
     try { candles = completedCandles(data, Math.floor(Date.now() / 1000)); }
-    catch (_) { available = false; updateStatus(); el('strategy-placeholder').textContent = 'Invalid candle data. Try reconnecting.'; el('strategy-placeholder').hidden = false; return; }
-    if (!candles.length) { available = false; updateStatus(); el('strategy-placeholder').textContent = 'No completed candles available.'; el('strategy-placeholder').hidden = false; return; }
+    catch (_) { unavailable('invalid'); return; }
+    if (!candles.length) { unavailable('empty'); return; }
     available = true;
+    el('strategy-diagnostic').textContent = 'Chart version 4 · Public candle data received.';
     lastCloseTime = candles[candles.length - 1].epoch + STRATEGY_PERIOD;
     updateStatus();
     const allSignals = findSignals(candles), shown = candles.slice(-STRATEGY_DISPLAY), first = shown[0].epoch;
@@ -150,13 +171,11 @@ if (typeof document !== 'undefined') {
       row.append(badge, info, outcome); list.append(row);
     }
   }
-  window.strategyChart = {handleCandles, unavailable() {
-    available = false;
+  el('strategy-retry').addEventListener('click', () => {
+    available = null;
     updateStatus();
-    if (!lastCloseTime) {
-      el('strategy-placeholder').hidden = false;
-      el('strategy-placeholder').textContent = 'Candles unavailable. Tap Reconnect above to try again.';
-      el('signal-list').textContent = 'Candle data unavailable.';
-    }
-  }, updateStatus};
+    el('strategy-diagnostic').textContent = 'Chart version 4 · Reconnecting to public candle data.';
+    el('chart-reconnect').click();
+  });
+  window.strategyChart = {handleCandles, unavailable, updateStatus};
 }

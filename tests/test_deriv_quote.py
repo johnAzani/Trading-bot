@@ -41,7 +41,7 @@ class QuoteTests(unittest.TestCase):
         self.assertEqual([next(iter(q)) for q in ws.sent], ['balance','proposal','proposal'])
         self.assertTrue(all('buy' not in q and 'sell' not in q for q in ws.sent))
         for req in ws.sent[1:]:
-            self.assertEqual((req['underlying_symbol'], req['duration'], req['amount'], req['currency']), ('frxEURUSD', 5, 1, 'USD'))
+            self.assertEqual((req['underlying_symbol'], req['duration'], req['amount'], req['currency']), ('frxEURUSD', 15, 1, 'USD'))
 
     def test_reject_wrong_account_invalid_quote_and_stale(self):
         for ws, clock in [(Socket(wrong_account=True),lambda:NOW), (Socket(bad_quote='NaN'),lambda:NOW), (Socket(),lambda:NOW+61)]:
@@ -69,6 +69,8 @@ class QuoteTests(unittest.TestCase):
         examples = [
             ({'req_id':10,'error':{'code':'ContractBuyValidationError','subcode':'InvalidMinStake','message':'SECRET'}}, 'min_stake'),
             ({'req_id':10,'error':{'code':'MarketIsClosed','message':'SECRET'}}, 'closed'),
+            ({'req_id':10,'error':{'code':'ContractBuyValidationError','details':{'field':'duration'},'message':'SECRET'}}, 'duration'),
+            ({'req_id':10,'error':{'code':'ContractBuyValidationError','details':{'field':'SECRET'},'message':'SECRET'}}, 'validation'),
             ({'req_id':10,'error':{'code':'SECRET_TOKEN','message':'SECRET'}}, 'rejected'),
             ({'req_id':10,'msg_type':'proposal','proposal':None}, 'malformed'),
             ({'req_id':11,'msg_type':'proposal','proposal':{}}, 'unmatched'),
@@ -165,6 +167,33 @@ class QuoteTests(unittest.TestCase):
                 self.assertNotIn('SECRET',stderr.getvalue())
                 self.assertNotIn('secret_token',stderr.getvalue())
                 self.assertIn('No orders were sent',stderr.getvalue())
+
+    def test_success_main_is_explicit_about_sample_duration_and_no_orders(self):
+        import forex_bot.deriv_quote as module
+        env = {'GITHUB_ACTIONS':'true', 'GITHUB_REF':'refs/heads/main',
+               'DERIV_APP_ID':'secret_app', 'DERIV_API_TOKEN':'secret_token'}
+        account = {'account_id':'D1','currency':'USD','balance':1000}
+        ws = Socket()
+        ws.handshake_response = SimpleNamespace(status=101)
+        ws.close = lambda: None
+        fake_websocket = SimpleNamespace(create_connection=lambda *args, **kwargs: ws)
+        with patch.dict(os.environ,env,clear=True), patch.dict('sys.modules',{'websocket':fake_websocket}), \
+             patch.object(module,'demo_accounts',return_value=[account]), \
+             patch.object(module,'validate_account',return_value=account), \
+             patch.object(module,'get_demo_socket_url',return_value='safe-url'), \
+             patch.object(module,'demo_socket_url',return_value='safe-url'), \
+             patch.object(module.time,'time',return_value=NOW), \
+             contextlib.redirect_stdout(io.StringIO()) as stdout:
+            # inspect_quotes defaults to its bound clock; freeze it by wrapping instead.
+            original = module.inspect_quotes
+            with patch.object(module,'inspect_quotes',side_effect=lambda sock, identity: original(sock,identity,lambda:NOW)):
+                self.assertEqual(main(),0)
+            self.assertIn('15-minute',stdout.getvalue())
+            self.assertIn('not strategy signals',stdout.getvalue())
+            self.assertIn('No buy or sell',stdout.getvalue())
+            self.assertNotIn('a'*36,stdout.getvalue())
+            self.assertNotIn('secret_token',stdout.getvalue())
+            self.assertFalse(any('buy' in item or 'sell' in item for item in ws.sent))
 
     def test_decimal_checks_and_environment_gate(self):
         for value in (None, True, 'nan', float('inf'), '1000001'):

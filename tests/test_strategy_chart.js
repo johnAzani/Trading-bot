@@ -44,7 +44,7 @@ test('next close is a price comparison only; gaps do not produce signals or exit
 });
 
 test('renders hypothetical markers, next close and no secret access', () => {
-  const ids = ['strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-candles','strategy-gaps','strategy-fast','strategy-slow','strategy-range','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary','strategy-diagnostic','strategy-retry','chart-reconnect','price-action-status','price-action-high','price-action-low','price-action-toggle','price-levels','price-swings'];
+  const ids = ['strategy-chart','strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-candles','strategy-gaps','strategy-fast','strategy-slow','strategy-range','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary','strategy-diagnostic','strategy-retry','chart-reconnect','price-action-status','price-action-high','price-action-low','price-action-toggle','price-levels','price-swings'];
   const element = () => ({textContent: '', hidden: false, children: [], attrs: {}, setAttribute(k,v) {this.attrs[k] = v;}, addEventListener(event, fn) {this['on' + event] = fn;}, click() {this.clicked = true; if (this.onclick) this.onclick();}, append(...items) {this.children.push(...items);}, replaceChildren(...items) {this.children = items;}});
   const nodes = Object.fromEntries(ids.map(id => [id, element()]));
   nodes['price-action-toggle'].checked = true;
@@ -89,7 +89,7 @@ test('off-grid candles prevent next-close comparisons across a break', () => {
 });
 
 test('specific status codes distinguish invalid and missing candle data', () => {
-  const ids = ['strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-candles','strategy-gaps','strategy-fast','strategy-slow','strategy-range','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary','strategy-diagnostic','strategy-retry','chart-reconnect','price-action-status','price-action-high','price-action-low','price-action-toggle','price-levels','price-swings'];
+  const ids = ['strategy-chart','strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-candles','strategy-gaps','strategy-fast','strategy-slow','strategy-range','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary','strategy-diagnostic','strategy-retry','chart-reconnect','price-action-status','price-action-high','price-action-low','price-action-toggle','price-levels','price-swings'];
   const element = () => ({textContent:'', hidden:false, addEventListener(){}, setAttribute(){}, append(){}, replaceChildren(){}});
   const nodes = Object.fromEntries(ids.map(id => [id, element()]));
   const window = {};
@@ -153,7 +153,7 @@ test('falling and mixed structures do not claim predictions', () => {
 });
 
 test('price-action overlay toggle hides markers without changing analysis', () => {
-  const ids = ['strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-candles','strategy-gaps','strategy-fast','strategy-slow','strategy-range','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary','strategy-diagnostic','strategy-retry','chart-reconnect','price-action-status','price-action-high','price-action-low','price-action-toggle','price-levels','price-swings'];
+  const ids = ['strategy-chart','strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-candles','strategy-gaps','strategy-fast','strategy-slow','strategy-range','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary','strategy-diagnostic','strategy-retry','chart-reconnect','price-action-status','price-action-high','price-action-low','price-action-toggle','price-levels','price-swings'];
   const element = () => ({textContent:'', children:[], attrs:{}, setAttribute(k,v){this.attrs[k]=v;}, addEventListener(k,f){this['on'+k]=f;}, append(...xs){this.children.push(...xs);}, replaceChildren(...xs){this.children=xs;}, click(){if(this.onclick)this.onclick();}});
   const nodes = Object.fromEntries(ids.map(id => [id, element()]));
   nodes['price-action-toggle'].checked = true;

@@ -1,0 +1,201 @@
+'use strict';
+
+// Public-data research only. Nothing in this file sends authentication or orders.
+(function () {
+  const PERIOD = 300, WARMUP = 25, MAX_CANDLES = 5000;
+  const source = typeof module !== 'undefined' && module.exports ? require('./strategy.js') : {completedCandles, findSignals};
+
+  function bounds(now, days) {
+    if (!Number.isFinite(now) || ![7, 14].includes(days)) throw new Error('Invalid study window');
+    const end = Math.floor(now / PERIOD) * PERIOD;
+    const start = end - days * 86400;
+    if (start <= WARMUP * PERIOD) throw new Error('Invalid clock');
+    return {start, end, requestStart: start - WARMUP * PERIOD, split: start + (end - start) * .7};
+  }
+  function countSignals(signals) {
+    const result = {total: signals.length, matched: 0, opposite: 0, flat: 0, unavailable: 0};
+    for (const signal of signals) {
+      if (signal.comparison === null) result.unavailable++;
+      else if (signal.comparison === 'Unchanged') result.flat++;
+      else if ((signal.direction === 'CALL' && signal.comparison === 'Higher') || (signal.direction === 'PUT' && signal.comparison === 'Lower')) result.matched++;
+      else result.opposite++;
+    }
+    return result;
+  }
+  function analyze(raw, now, days) {
+    const period = bounds(now, days);
+    if (!Array.isArray(raw) || raw.length > MAX_CANDLES) throw new Error('Invalid candle response');
+    const normalized = source.completedCandles(raw, period.end);
+    const candles = normalized.filter(c => c.epoch >= period.start && c.epoch + PERIOD <= period.end);
+    // Restrict the source to the requested warm-up and study period. The last
+    // incomplete candle is excluded, so its future close cannot be used.
+    const input = normalized.filter(c => c.epoch >= period.requestStart && c.epoch + PERIOD <= period.end);
+    const signals = source.findSignals(input).filter(s => s.time >= period.start && s.time <= period.end);
+    const early = signals.filter(s => s.time < period.split).map(s =>
+      s.time + PERIOD > period.split ? {...s, comparison: null, nextPrice: null} : s);
+    const later = signals.filter(s => s.time >= period.split);
+    const daily = new Map();
+    for (const signal of signals) {
+      const day = new Date(signal.time * 1000).toISOString().slice(0, 10);
+      if (!daily.has(day)) daily.set(day, []);
+      daily.get(day).push(signal);
+    }
+    let gaps = 0;
+    for (let i = 1; i < candles.length; i++) {
+      if (candles[i].breakBefore || candles[i].epoch - candles[i - 1].epoch !== PERIOD) gaps++;
+    }
+    const offgrid = raw.filter(c => c && Number.isSafeInteger(c.epoch) && c.epoch >= period.start && c.epoch < period.end && c.epoch % PERIOD !== 0).length;
+    return {
+      ...period, days, signals, totals: countSignals(signals), earlier: countSignals(early), later: countSignals(later),
+      daily: [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, values]) => ({day, ...countSignals(values)})),
+      candleCount: candles.length, firstClose: candles.length ? candles[0].epoch + PERIOD : null,
+      lastClose: candles.length ? candles[candles.length - 1].epoch + PERIOD : null,
+      startMissingSlots: candles.length ? Math.max(0, (candles[0].epoch - period.start) / PERIOD) : (period.end - period.start) / PERIOD,
+      endMissingSlots: candles.length ? Math.max(0, (period.end - candles[candles.length - 1].epoch - PERIOD) / PERIOD) : (period.end - period.start) / PERIOD,
+      earlierCandles: candles.filter(c => c.epoch + PERIOD < period.split).length,
+      laterCandles: candles.filter(c => c.epoch + PERIOD >= period.split).length,
+      expectedSlots: (period.end - period.start) / PERIOD,
+      unobserved: Math.max(0, (period.end - period.start) / PERIOD - candles.length), gaps, offgrid,
+    };
+  }
+  function csv(report) {
+    const rows = [['signal_time_utc','hypothetical_contract','signal_close','next_candle_close','price_direction_comparison']];
+    for (const signal of report.signals) rows.push([
+      new Date(signal.time * 1000).toISOString(), signal.direction, signal.price.toFixed(5),
+      signal.nextPrice === null ? '' : signal.nextPrice.toFixed(5), signal.comparison || 'unavailable',
+    ]);
+    return rows.map(row => row.join(',')).join('\r\n') + '\r\n';
+  }
+  if (typeof module !== 'undefined' && module.exports) module.exports = {bounds, countSignals, analyze, csv};
+  if (typeof document === 'undefined' || !document.getElementById('study-run')) return;
+
+  const el = id => document.getElementById(id);
+  const utc = epoch => new Date(epoch * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  let report = null;
+  function readPublicCandles(period) {
+    return new Promise((resolve, reject) => {
+      let ws, finished = false, timer, cursor = period.end, requestId = 0, pages = 0;
+      const collected = new Map();
+      function finish(error, data) {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        if (ws) { ws.onclose = null; ws.close(); }
+        if (error) reject(error); else resolve(data);
+      }
+      function requestPage() {
+        if (finished) return;
+        if (cursor <= period.requestStart || pages >= 4) {
+          finish(null, [...collected.values()].sort((a, b) => a.epoch - b.epoch));
+          return;
+        }
+        pages++; requestId++;
+        el('study-status').textContent = `Requesting public EUR/USD history · page ${pages} of up to 4…`;
+        try {
+          ws.send(JSON.stringify({ticks_history: 'frxEURUSD', start: period.requestStart, end: String(cursor), count: MAX_CANDLES, style: 'candles', granularity: PERIOD, req_id: requestId}));
+          clearTimeout(timer);
+          timer = setTimeout(() => finish(new Error('The data request timed out. Please try again.')), 25000);
+        } catch (_) { finish(new Error('Could not send the market-data request.')); }
+      }
+      try {
+        ws = new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');
+        timer = setTimeout(() => finish(new Error('The data request timed out. Please try again.')), 25000);
+        ws.onopen = requestPage;
+        ws.onmessage = event => {
+          let data;
+          try { data = JSON.parse(event.data); } catch (_) { finish(new Error('Deriv returned unreadable data.')); return; }
+          if (!data || data.req_id !== requestId) return;
+          if (data.error) { finish(new Error('Deriv could not provide the requested history. Try a shorter window later.')); return; }
+          if (data.msg_type !== 'candles' || !Array.isArray(data.candles) || data.candles.length > MAX_CANDLES) { finish(new Error('Deriv returned an unexpected history response.')); return; }
+          clearTimeout(timer);
+          let earliest = cursor;
+          for (const candle of data.candles) {
+            if (!candle || !Number.isSafeInteger(candle.epoch) || candle.epoch < 0) { finish(new Error('Deriv returned an unexpected history response.')); return; }
+            // Each earlier page ends at the previous page's first candle.
+            // Exclude the boundary candle and never replace newer page data.
+            if (candle.epoch >= period.requestStart && candle.epoch < cursor) {
+              earliest = Math.min(earliest, candle.epoch);
+              if (!collected.has(candle.epoch)) collected.set(candle.epoch, candle);
+            }
+          }
+          if (collected.size > MAX_CANDLES) { finish(new Error('Deriv returned an unexpected history response.')); return; }
+          // A first off-grid partial candle within one interval of the requested
+          // start cannot hide an earlier complete aligned candle in the window.
+          if (earliest >= cursor || earliest <= period.requestStart + PERIOD) {
+            finish(null, [...collected.values()].sort((a, b) => a.epoch - b.epoch));
+            return;
+          }
+          // Only request older history to a full candle boundary. An off-grid
+          // boundary could otherwise return a partially formed earlier candle.
+          const nextCursor = Math.ceil(earliest / PERIOD) * PERIOD;
+          if (nextCursor >= cursor) {
+            finish(null, [...collected.values()].sort((a, b) => a.epoch - b.epoch));
+            return;
+          }
+          cursor = nextCursor;
+          requestPage();
+        };
+        ws.onerror = () => finish(new Error('Could not connect to public market data.'));
+        ws.onclose = () => finish(new Error('The market-data connection closed before the response.'));
+      } catch (_) { finish(new Error('Could not open the market-data connection.')); }
+    });
+  }
+
+  function show(value) { return value === null ? 'Not returned' : utc(value); }
+  function splitText(stats) { return `${stats.total} signals · ${stats.matched} with · ${stats.opposite} against · ${stats.flat} flat · ${stats.unavailable} unavailable`; }
+  function render(r) {
+    el('study-requested').textContent = `Requested ${r.days} calendar days ending ${utc(r.end)}.`;
+    el('coverage-warning').textContent = !r.candleCount
+      ? 'No completed candles returned. This study cannot assess the requested window.'
+      : r.unobserved
+        ? `Coverage is incomplete or markets were closed: ${r.unobserved} of ${r.expectedSlots} time slots have no returned candle. ${r.startMissingSlots} are at the start and ${r.endMissingSlots} at the end. Closures, provider limits and missing data cannot be distinguished; do not assume the full period was covered.`
+        : 'A candle was returned for each requested time slot. This does not verify data accuracy or strategy performance.';
+    el('stat-signals').textContent = r.totals.total;
+    el('stat-matched').textContent = r.totals.matched;
+    el('stat-opposite').textContent = r.totals.opposite;
+    el('stat-unavailable').textContent = `${r.totals.flat} / ${r.totals.unavailable}`;
+    el('quality-requested').textContent = `${utc(r.start)} – ${utc(r.end)}`;
+    el('quality-actual').textContent = `${show(r.firstClose)} – ${show(r.lastClose)}`;
+    el('quality-candles').textContent = `${r.candleCount} / ${r.expectedSlots} possible slots`;
+    el('quality-missing').textContent = r.unobserved;
+    el('quality-gaps').textContent = r.gaps;
+    el('quality-offgrid').textContent = r.offgrid;
+    el('study-split').textContent = `Time boundary: ${utc(r.split)} (UTC). Earlier signals whose next close crosses this boundary are unavailable for the split comparison.`;
+    el('split-earlier').textContent = `${r.earlierCandles} candles · ${splitText(r.earlier)}`;
+    el('split-later').textContent = `${r.laterCandles} candles · ${splitText(r.later)}`;
+    const table = el('study-daily'); table.replaceChildren();
+    if (!r.daily.length) {
+      const tr = document.createElement('tr'), td = document.createElement('td');
+      td.colSpan = 6; td.textContent = 'No signals in the returned data.'; tr.append(td); table.append(tr);
+    }
+    for (const day of r.daily) {
+      const tr = document.createElement('tr');
+      for (const value of [day.day, day.total, day.matched, day.opposite, day.flat, day.unavailable]) {
+        const td = document.createElement('td'); td.textContent = value; tr.append(td);
+      }
+      table.append(tr);
+    }
+    el('study-results').hidden = false;
+  }
+  el('study-run').addEventListener('click', async () => {
+    const button = el('study-run'); button.disabled = true; report = null;
+    el('study-results').hidden = true;
+    el('study-status').textContent = 'Requesting public EUR/USD candles from Deriv…';
+    try {
+      const now = Math.floor(Date.now() / 1000), days = Number(el('study-days').value), period = bounds(now, days);
+      const data = await readPublicCandles(period);
+      report = analyze(data, now, days);
+      render(report);
+      el('study-status').textContent = !report.candleCount ? 'No completed candles were returned for the selected window.' : report.unobserved ? 'Study complete, but some requested time slots have no candle. Review coverage before interpreting results.' : 'Study complete. Review the returned dates and data-quality notes.';
+    } catch (error) {
+      const messages = new Set(['The data request timed out. Please try again.', 'Could not send the market-data request.', 'Deriv returned unreadable data.', 'Deriv could not provide the requested history. Try a shorter window later.', 'Deriv returned an unexpected history response.', 'Could not connect to public market data.', 'The market-data connection closed before the response.', 'Could not open the market-data connection.']);
+      el('study-status').textContent = `${messages.has(error.message) ? error.message : 'Candle data failed validation or could not be analyzed.'} No trades were sent.`;
+    } finally { button.disabled = false; }
+  });
+  el('study-download').addEventListener('click', () => {
+    if (!report) return;
+    const url = URL.createObjectURL(new Blob([csv(report)], {type:'text/csv;charset=utf-8'}));
+    const link = document.createElement('a'); link.href = url; link.download = `eurusd-signal-study-${report.days}d.csv`;
+    document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+})();

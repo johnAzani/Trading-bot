@@ -110,7 +110,7 @@ function strategyGeometry(candles, indicators = []) {
 
 if (typeof module !== 'undefined' && module.exports) module.exports = {scaledPrice, completedCandles, findSignals, strategyGeometry, movingAverages, priceAction};
 
-if (typeof document !== 'undefined') {
+if (typeof document !== 'undefined' && document.getElementById('strategy-chart')) {
   const el = id => document.getElementById(id);
   const utc = epoch => new Date(epoch * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const axis = epoch => new Date(epoch * 1000).toISOString().slice(5, 16).replace('T', ' ');
@@ -137,7 +137,7 @@ if (typeof document !== 'undefined') {
     available = false;
     updateStatus();
     const message = explanations[reason] || explanations.unexpected;
-    el('strategy-diagnostic').textContent = `Chart version 6 · ${message}`;
+    el('strategy-diagnostic').textContent = `Chart version 7 · ${message}`;
     if (!lastCloseTime) {
       el('strategy-placeholder').hidden = false;
       el('strategy-placeholder').textContent = message;
@@ -150,7 +150,7 @@ if (typeof document !== 'undefined') {
     catch (_) { unavailable('invalid'); return; }
     if (!candles.length) { unavailable('empty'); return; }
     available = true;
-    el('strategy-diagnostic').textContent = 'Chart version 6 · Public candle data received.';
+    el('strategy-diagnostic').textContent = 'Chart version 7 · Public candle data received.';
     lastCloseTime = candles[candles.length - 1].epoch + STRATEGY_PERIOD;
     updateStatus();
     savedCandles = candles;
@@ -270,7 +270,7 @@ if (typeof document !== 'undefined') {
   el('strategy-retry').addEventListener('click', () => {
     available = null;
     updateStatus();
-    el('strategy-diagnostic').textContent = 'Chart version 6 · Reconnecting to public candle data.';
+    el('strategy-diagnostic').textContent = 'Chart version 7 · Reconnecting to public candle data.';
     el('chart-reconnect').click();
   });
   window.strategyChart = {handleCandles, unavailable, updateStatus};

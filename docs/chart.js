@@ -79,6 +79,10 @@ if (typeof document !== 'undefined') {
     let data;
     try { data = JSON.parse(event.data); } catch (_) { return; }
     if (!data || typeof data !== 'object') return;
+    if (data.req_id === 3 && typeof window !== 'undefined' && window.strategyChart) {
+      if (data.error || data.msg_type !== 'candles') window.strategyChart.unavailable();
+      else window.strategyChart.handleCandles(data.candles);
+    }
     if (data.error && data.req_id === 2) {
       feedFailed = true;
       setStatus('Feed unavailable', 'offline');
@@ -119,12 +123,14 @@ if (typeof document !== 'undefined') {
         connected = true; attempt = 0; updateStatus();
         current.send(JSON.stringify({ticks_history: CHART_SYMBOL, end: 'latest', count: CHART_LIMIT, style: 'ticks', req_id: 1}));
         current.send(JSON.stringify({ticks: CHART_SYMBOL, subscribe: 1, req_id: 2}));
+        requestStrategyCandles();
       };
       current.onmessage = onMessage;
       current.onerror = () => { current.close(); };
       current.onclose = () => {
         clearTimeout(connectionTimer);
         connected = false; updateStatus();
+        if (typeof window !== 'undefined' && window.strategyChart) window.strategyChart.unavailable();
         if (!points.length) placeholder.textContent = 'Connection lost. Trying again…';
         const delay = Math.min(30000, 2000 * 2 ** Math.min(attempt++, 4));
         retryTimer = setTimeout(connect, delay);
@@ -134,7 +140,13 @@ if (typeof document !== 'undefined') {
       placeholder.textContent = 'Market data unavailable. Try reconnecting later.';
     }
   }
+  function requestStrategyCandles() {
+    if (socket && socket.readyState === WebSocket.OPEN && typeof window !== 'undefined' && window.strategyChart) {
+      socket.send(JSON.stringify({ticks_history: CHART_SYMBOL, end: 'latest', count: 220, style: 'candles', granularity: 300, req_id: 3}));
+    }
+  }
   button.addEventListener('click', () => { attempt = 0; connect(); });
-  setInterval(updateStatus, 5000);
+  setInterval(() => { updateStatus(); if (typeof window !== 'undefined' && window.strategyChart) window.strategyChart.updateStatus(); }, 5000);
+  setInterval(requestStrategyCandles, 30000);
   connect();
 }

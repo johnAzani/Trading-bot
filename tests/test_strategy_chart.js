@@ -1,0 +1,63 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const {scaledPrice, completedCandles, findSignals, strategyGeometry} = require('../docs/strategy.js');
+const NOW = 300 * 100;
+const rows = values => values.map((close, i) => ({epoch: NOW - values.length * 300 + i * 300, close}));
+
+test('fixed precision conversion validates bad prices without rounding', () => {
+  assert.equal(scaledPrice('1.23456'), 1234560000000n);
+  assert.equal(scaledPrice(1e-5), 10000000n);
+  for (const invalid of [null, true, -1, 0, 'NaN', '1.1234567890123', 1001]) assert.equal(scaledPrice(invalid), null);
+});
+
+test('crossovers match strategy and use only completed candles', () => {
+  for (const [last, direction] of [[3, 'CALL'], [1, 'PUT']]) {
+    const data = rows([...Array(20).fill(2), last]);
+    const signals = findSignals(completedCandles([...data, {epoch: NOW, close: 5}], NOW + 30));
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0].direction, direction);
+    assert.equal(signals[0].time, NOW);
+    assert.equal(signals[0].comparison, null);
+  }
+  assert.equal(findSignals(completedCandles(rows(Array(21).fill(2)), NOW)).length, 0);
+});
+
+test('next close is a price comparison only; gaps do not produce signals or exits', () => {
+  const data = rows([...Array(20).fill(2), 3, 4]);
+  let signals = findSignals(completedCandles(data, NOW));
+  assert.equal(signals[0].comparison, 'Higher');
+  assert.equal(signals[0].nextPrice, 4);
+  data[21].epoch += 300;
+  signals = findSignals(completedCandles(data, NOW + 300));
+  assert.equal(signals[0].comparison, null);
+  data[10].epoch += 300;
+  assert.throws(() => completedCandles(data, NOW + 300));
+  const gapData = rows([...Array(20).fill(2), 3]);
+  for (let i = 10; i < gapData.length; i++) gapData[i].epoch += 300;
+  const gapped = completedCandles(gapData, NOW + 300);
+  assert.equal(findSignals(gapped).length, 0);
+  assert.equal((strategyGeometry(gapped).line.match(/M/g) || []).length, 2);
+});
+
+test('renders hypothetical markers, next close and no secret access', () => {
+  const ids = ['strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-line','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary'];
+  const element = () => ({textContent: '', hidden: false, children: [], attrs: {}, setAttribute(k,v) {this.attrs[k] = v;}, append(...items) {this.children.push(...items);}, replaceChildren(...items) {this.children = items;}});
+  const nodes = Object.fromEntries(ids.map(id => [id, element()]));
+  const window = {};
+  const context = {document: {getElementById: id => nodes[id], createElement: element, createElementNS: element}, window, Date, Number, Math, BigInt};
+  vm.runInNewContext(fs.readFileSync('docs/strategy.js', 'utf8'), context);
+  const now = Math.floor(Date.now() / 300000) * 300;
+  const values = [...Array(20).fill(2), 3, 4];
+  const data = values.map((close, i) => ({epoch: now - values.length * 300 + i * 300, close}));
+  window.strategyChart.handleCandles(data);
+  assert.equal(nodes['strategy-status'].textContent, 'Recent candles');
+  assert.equal(nodes['strategy-markers'].children.length, 1);
+  assert.match(nodes['replay-summary'].textContent, /1 direction matched/);
+  assert.equal(nodes['signal-list'].children[0].children[0].textContent, '↑ CALL');
+  assert.match(nodes['signal-list'].children[0].children[2].textContent, /Next close 4.00000 · higher/);
+  window.strategyChart.unavailable();
+  assert.equal(nodes['strategy-status'].textContent, 'Candles unavailable');
+});

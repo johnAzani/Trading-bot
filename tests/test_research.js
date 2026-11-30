@@ -94,6 +94,7 @@ test('browser requests bounded read-only pages and renders coverage', async () =
   assert.ok(sent.every(r=>r.ticks_history==='frxEURUSD'&&r.style==='candles'&&!('buy' in r)));
   assert.ok(Number(sent[1].end)<Number(sent[0].end));
   assert.equal(nodes['study-results'].hidden,false);
+  assert.match(nodes['study-requested'].textContent,/15-minute close comparison/);
   assert.match(nodes['coverage-warning'].textContent,/do not assume the full period/i);
 });
 

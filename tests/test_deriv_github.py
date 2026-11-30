@@ -25,6 +25,15 @@ class GitHubCheckTests(unittest.TestCase):
             self.assertEqual(main(), 2)
         self.assertNotIn('sensitive-value', stderr.getvalue().lower())
 
+    def test_known_category_displays_fixed_message_only(self):
+        stderr = io.StringIO()
+        with patch.dict(os.environ, {'DERIV_APP_ID': 'app', 'DERIV_API_TOKEN': 'sensitive-value'}, clear=True), \
+             patch('forex_bot.deriv_github.demo_accounts', side_effect=AccountError('sensitive-value', 'unauthorized')), \
+             contextlib.redirect_stderr(stderr):
+            self.assertEqual(main(), 2)
+        self.assertIn('HTTP 401', stderr.getvalue())
+        self.assertNotIn('sensitive-value', stderr.getvalue())
+
     def test_missing_token_fails(self):
         with patch.dict(os.environ, {}, clear=True), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(main(), 2)

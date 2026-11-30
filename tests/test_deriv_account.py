@@ -1,6 +1,7 @@
 import io
 import json
 import unittest
+import urllib.error
 from forex_bot.deriv_account import ACCOUNTS_URL, AccountError, NoRedirect, demo_accounts
 
 
@@ -35,6 +36,23 @@ class DerivAccountTests(unittest.TestCase):
         with self.assertRaises(AccountError) as error:
             demo_accounts('app', 'secret', Broken())
         self.assertNotIn('secret', str(error.exception))
+
+    def test_safe_http_error_classification(self):
+        class ErrorOpener:
+            def __init__(self, status):
+                self.status = status
+            def open(self, request, timeout):
+                raise urllib.error.HTTPError('https://example.test/secret', self.status, 'sensitive', {}, None)
+        for status, code in [(401, 'unauthorized'), (403, 'forbidden'), (429, 'rate_limited'), (500, 'http_error')]:
+            with self.subTest(status=status), self.assertRaises(AccountError) as caught:
+                demo_accounts('app', 'secret', ErrorOpener(status))
+            self.assertEqual(caught.exception.code, code)
+            self.assertNotIn('secret', str(caught.exception))
+
+    def test_no_demo_classification(self):
+        with self.assertRaises(AccountError) as caught:
+            demo_accounts('app', 'secret', FakeOpener({'data': []}))
+        self.assertEqual(caught.exception.code, 'no_demo')
 
     def test_redirects_not_followed(self):
         self.assertIsNone(NoRedirect().redirect_request(None, None, 302, '', {}, 'https://evil.example'))

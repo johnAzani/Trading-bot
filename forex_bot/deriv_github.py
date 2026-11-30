@@ -13,9 +13,18 @@ def main() -> int:
         return 2
     try:
         accounts = demo_accounts(app_id, token)
-    except AccountError:
-        # Do not print credentials, account data or raw provider errors to Actions logs.
-        print('Demo account check failed. Verify account access, secret values and API permissions.', file=sys.stderr)
+    except AccountError as exc:
+        # Only print fixed, allowlisted messages, never response bodies or exception text.
+        reasons = {
+            'unauthorized': 'Deriv returned HTTP 401. Check the app ID, token, and token validity.',
+            'forbidden': 'Deriv returned HTTP 403. Check token permissions and account access.',
+            'rate_limited': 'Deriv returned HTTP 429. Wait before trying again.',
+            'http_error': 'Deriv rejected the request with an HTTP error.',
+            'network_error': 'Could not reach the Deriv API. Check service availability.',
+            'invalid_response': 'Deriv returned an unexpected response format.',
+            'no_demo': 'No active demo Options account was returned. Confirm a Deriv Options demo account exists.',
+        }
+        print('Demo account check failed: ' + reasons.get(exc.code, 'Check account access, secrets and API permissions.'), file=sys.stderr)
         return 2
     print(f'Success: found {len(accounts)} active Deriv demo Options account(s). No orders were sent.')
     return 0

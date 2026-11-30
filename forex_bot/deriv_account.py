@@ -13,7 +13,9 @@ ACCOUNTS_URL = 'https://api.derivws.com/trading/v1/options/accounts'
 
 
 class AccountError(Exception):
-    pass
+    def __init__(self, message: str, code: str = 'unknown'):
+        super().__init__(message)
+        self.code = code
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -32,11 +34,16 @@ def demo_accounts(client_id: str, token: str, opener=None) -> list[dict]:
     try:
         with opener.open(req, timeout=15) as response:
             document = json.loads(response.read(1_000_001))
-    except (OSError, ValueError, UnicodeError):
-        # Do not print provider errors, URLs, headers, or token values.
-        raise AccountError('Could not retrieve accounts. Check access, app ID, token permissions and API availability.') from None
+    except urllib.error.HTTPError as exc:
+        # Never expose response body or headers; use only a small allowlist of status codes.
+        code = {401: 'unauthorized', 403: 'forbidden', 429: 'rate_limited'}.get(exc.code, 'http_error')
+        raise AccountError('Deriv rejected the account request.', code) from None
+    except (ValueError, UnicodeError):
+        raise AccountError('Deriv returned an invalid response.', 'invalid_response') from None
+    except OSError:
+        raise AccountError('Could not reach the Deriv API.', 'network_error') from None
     if not isinstance(document, dict) or not isinstance(document.get('data'), list):
-        raise AccountError('Deriv returned an invalid account list.')
+        raise AccountError('Deriv returned an invalid account list.', 'invalid_response')
     results = []
     for account in document['data']:
         if not isinstance(account, dict) or account.get('account_type') != 'demo' or account.get('status') != 'active':
@@ -45,10 +52,10 @@ def demo_accounts(client_id: str, token: str, opener=None) -> list[dict]:
         if (not isinstance(account_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', account_id)
                 or not isinstance(currency, str) or not re.fullmatch(r'[A-Za-z0-9]{1,12}', currency)
                 or isinstance(balance, bool) or not isinstance(balance, (int, float)) or not math.isfinite(balance)):
-            raise AccountError('Deriv returned invalid demo account details.')
+            raise AccountError('Deriv returned invalid demo account details.', 'invalid_response')
         results.append({'account_id': account_id, 'currency': currency, 'balance': balance})
     if not results:
-        raise AccountError('No active demo Options account was returned. Check the account and token permissions.')
+        raise AccountError('No active demo Options account was returned. Check the account and token permissions.', 'no_demo')
     return results
 
 

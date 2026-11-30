@@ -74,7 +74,8 @@
   let report = null;
   function readPublicCandles(period) {
     return new Promise((resolve, reject) => {
-      let ws, finished = false, timer;
+      let ws, finished = false, timer, cursor = period.end, requestId = 0, pages = 0;
+      const collected = new Map();
       function finish(error, data) {
         if (finished) return;
         finished = true;
@@ -82,27 +83,64 @@
         if (ws) { ws.onclose = null; ws.close(); }
         if (error) reject(error); else resolve(data);
       }
+      function requestPage() {
+        if (finished) return;
+        if (cursor <= period.requestStart || pages >= 4) {
+          finish(null, [...collected.values()].sort((a, b) => a.epoch - b.epoch));
+          return;
+        }
+        pages++; requestId++;
+        el('study-status').textContent = `Requesting public EUR/USD history · page ${pages} of up to 4…`;
+        try {
+          ws.send(JSON.stringify({ticks_history: 'frxEURUSD', start: period.requestStart, end: String(cursor), count: MAX_CANDLES, style: 'candles', granularity: PERIOD, req_id: requestId}));
+          clearTimeout(timer);
+          timer = setTimeout(() => finish(new Error('The data request timed out. Please try again.')), 25000);
+        } catch (_) { finish(new Error('Could not send the market-data request.')); }
+      }
       try {
         ws = new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');
         timer = setTimeout(() => finish(new Error('The data request timed out. Please try again.')), 25000);
-        ws.onopen = () => {
-          try {
-            ws.send(JSON.stringify({ticks_history: 'frxEURUSD', start: period.requestStart, end: String(period.end), count: MAX_CANDLES, style: 'candles', granularity: PERIOD, req_id: 1}));
-          } catch (_) { finish(new Error('Could not send the market-data request.')); }
-        };
+        ws.onopen = requestPage;
         ws.onmessage = event => {
           let data;
           try { data = JSON.parse(event.data); } catch (_) { finish(new Error('Deriv returned unreadable data.')); return; }
-          if (!data || data.req_id !== 1) return;
+          if (!data || data.req_id !== requestId) return;
           if (data.error) { finish(new Error('Deriv could not provide the requested history. Try a shorter window later.')); return; }
-          if (data.msg_type !== 'candles' || !Array.isArray(data.candles)) { finish(new Error('Deriv returned an unexpected history response.')); return; }
-          finish(null, data.candles);
+          if (data.msg_type !== 'candles' || !Array.isArray(data.candles) || data.candles.length > MAX_CANDLES) { finish(new Error('Deriv returned an unexpected history response.')); return; }
+          clearTimeout(timer);
+          let earliest = cursor;
+          for (const candle of data.candles) {
+            if (!candle || !Number.isSafeInteger(candle.epoch) || candle.epoch < 0) { finish(new Error('Deriv returned an unexpected history response.')); return; }
+            // Each earlier page ends at the previous page's first candle.
+            // Exclude the boundary candle and never replace newer page data.
+            if (candle.epoch >= period.requestStart && candle.epoch < cursor) {
+              earliest = Math.min(earliest, candle.epoch);
+              if (!collected.has(candle.epoch)) collected.set(candle.epoch, candle);
+            }
+          }
+          if (collected.size > MAX_CANDLES) { finish(new Error('Deriv returned an unexpected history response.')); return; }
+          // A first off-grid partial candle within one interval of the requested
+          // start cannot hide an earlier complete aligned candle in the window.
+          if (earliest >= cursor || earliest <= period.requestStart + PERIOD) {
+            finish(null, [...collected.values()].sort((a, b) => a.epoch - b.epoch));
+            return;
+          }
+          // Only request older history to a full candle boundary. An off-grid
+          // boundary could otherwise return a partially formed earlier candle.
+          const nextCursor = Math.ceil(earliest / PERIOD) * PERIOD;
+          if (nextCursor >= cursor) {
+            finish(null, [...collected.values()].sort((a, b) => a.epoch - b.epoch));
+            return;
+          }
+          cursor = nextCursor;
+          requestPage();
         };
         ws.onerror = () => finish(new Error('Could not connect to public market data.'));
         ws.onclose = () => finish(new Error('The market-data connection closed before the response.'));
       } catch (_) { finish(new Error('Could not open the market-data connection.')); }
     });
   }
+
   function show(value) { return value === null ? 'Not returned' : utc(value); }
   function splitText(stats) { return `${stats.total} signals · ${stats.matched} with · ${stats.opposite} against · ${stats.flat} flat · ${stats.unavailable} unavailable`; }
   function render(r) {

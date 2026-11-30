@@ -11,7 +11,7 @@ const {chromium}=require('playwright-core');
    await page.selectOption('#study-days',days);await page.click('#study-run');
    await page.waitForFunction(()=>!document.querySelector('#study-run').disabled,null,{timeout:35000});
    const data=await page.evaluate(()=>({status:document.querySelector('#study-status').textContent,visible:!document.querySelector('#study-results').hidden,actual:document.querySelector('#quality-actual').textContent,candles:document.querySelector('#quality-candles').textContent,signals:document.querySelector('#stat-signals').textContent,sent:window.sent}));
-   console.log(`::notice title=Research browser test::days=${days} status=${data.status} candles=${data.candles} signals=${data.signals} actual=${data.actual} errors=${errors.length}`);
+   console.log(`::notice title=Research browser test::days=${days} status=${data.status} candles=${data.candles} signals=${data.signals} actual=${data.actual} requests=${data.sent.length} errors=${errors.length}`);
    if(!data.visible||!data.status.startsWith('Study complete')||!Number(data.signals)||errors.length||data.sent.some(x=>!x.ticks_history||x.style!=='candles'||x.granularity!==300))throw Error('Research integration failed');
   }
   const pages = await page.evaluate(async () => {

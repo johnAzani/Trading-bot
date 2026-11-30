@@ -61,3 +61,24 @@ test('renders hypothetical markers, next close and no secret access', () => {
   window.strategyChart.unavailable();
   assert.equal(nodes['strategy-status'].textContent, 'Candles unavailable');
 });
+
+test('skips off-grid market-opening candles without crossing the break', () => {
+  const input = rows([...Array(20).fill(2), 3]);
+  const opening = {epoch: input[0].epoch - 145, close: 2};
+  const clean = completedCandles([opening, ...input], NOW);
+  assert.equal(clean.length, 21);
+  assert.equal(findSignals(clean)[0].direction, 'CALL');
+  const middle = [...input.slice(0, 20), {epoch: input[19].epoch + 155, close: 2}, input[20]];
+  const broken = completedCandles(middle, NOW);
+  assert.equal(broken[20].breakBefore, true);
+  assert.equal(findSignals(broken).length, 0);
+  assert.equal((strategyGeometry(broken).line.match(/M/g) || []).length, 2);
+});
+
+test('off-grid candles prevent next-close comparisons across a break', () => {
+  const input = rows([...Array(20).fill(2), 3, 4]);
+  input.splice(21, 0, {epoch: input[20].epoch + 155, close: 3});
+  const signals = findSignals(completedCandles(input, NOW));
+  assert.equal(signals[0].direction, 'CALL');
+  assert.equal(signals[0].comparison, null);
+});

@@ -30,7 +30,7 @@ test('analyzes completed candles without future results and accounts for missing
   assert.equal(r.laterCandles, 21);
   assert.equal(r.later.total, 1);
   assert.equal(r.daily.length, 1);
-  assert.match(csv(r), /CALL,3\.00000,,unavailable/);
+  assert.match(csv(r), /CALL,15,3,[^,]+,,unavailable/);
 });
 
 test('comparison counts distinguish matches, opposite, flat and unavailable', () => {
@@ -55,7 +55,7 @@ test('missing data breaks rolling windows and off-grid bars are reported', () =>
 test('split comparison never pulls later close into earlier period', () => {
   const b = bounds(NOW,7), idx = Math.ceil(b.split/PERIOD)-1, epoch=idx*PERIOD - PERIOD;
   const raw = Array.from({length:23},(_,i)=>candle(epoch-(20-i)*PERIOD,i<20?2:i===20?3:4));
-  const r=analyze(raw,NOW,7);
+  const r=analyze(raw,NOW,7,5);
   assert.equal(r.totals.matched,1);
   assert.equal(r.earlier.total,1);
   assert.equal(r.earlier.unavailable,1);
@@ -72,9 +72,9 @@ test('rejects invalid or too large history and reports empty data honestly', () 
 test('browser requests bounded read-only pages and renders coverage', async () => {
   const fs = require('node:fs'), vm = require('node:vm');
   const {completedCandles, findSignals} = require('../docs/strategy.js');
-  const ids = ['study-run','study-cancel','study-days','study-status','study-results','study-requested','coverage-warning','stat-signals','stat-matched','stat-opposite','stat-unavailable','quality-requested','quality-actual','quality-candles','quality-missing','quality-gaps','quality-offgrid','study-split','split-earlier','split-later','study-daily','study-download'];
+  const ids = ['study-run','study-cancel','study-days','study-horizon','study-status','study-results','study-requested','coverage-warning','stat-signals','stat-matched','stat-opposite','stat-unavailable','quality-requested','quality-actual','quality-candles','quality-missing','quality-gaps','quality-offgrid','study-split','split-earlier','split-later','study-daily','study-download'];
   const element = () => ({textContent:'',hidden:false,children:[],disabled:false,value:'',addEventListener(k,f){this['on'+k]=f;},replaceChildren(...x){this.children=x;},append(...x){this.children.push(...x);}});
-  const nodes = Object.fromEntries(ids.map(id => [id, element()])); nodes['study-days'].value='7';
+  const nodes = Object.fromEntries(ids.map(id => [id, element()])); nodes['study-days'].value='7'; nodes['study-horizon'].value='15';
   const sent=[];
   class FakeSocket {
     constructor() {queueMicrotask(()=>this.onopen());}
@@ -94,6 +94,7 @@ test('browser requests bounded read-only pages and renders coverage', async () =
   assert.ok(sent.every(r=>r.ticks_history==='frxEURUSD'&&r.style==='candles'&&!('buy' in r)));
   assert.ok(Number(sent[1].end)<Number(sent[0].end));
   assert.equal(nodes['study-results'].hidden,false);
+  assert.match(nodes['study-requested'].textContent,/15-minute close comparison/);
   assert.match(nodes['coverage-warning'].textContent,/do not assume the full period/i);
 });
 
@@ -108,9 +109,9 @@ test('ninety day study accepts a full window and warmup', () => {
 test('cancellation stops the public request and resets the controls', async () => {
   const fs = require('node:fs'), vm = require('node:vm');
   const {completedCandles, findSignals} = require('../docs/strategy.js');
-  const ids = ['study-run','study-cancel','study-days','study-status','study-results','study-download'];
+  const ids = ['study-run','study-cancel','study-days','study-horizon','study-status','study-results','study-download'];
   const element = () => ({hidden:false,disabled:false,value:'90',textContent:'',addEventListener(k,f){this['on'+k]=f;}});
-  const nodes = Object.fromEntries(ids.map(id=>[id,element()])); let closed=false;
+  const nodes = Object.fromEntries(ids.map(id=>[id,element()])); nodes['study-horizon'].value='15'; let closed=false;
   class FakeSocket {close(){closed=true;}}
   vm.runInNewContext(fs.readFileSync('docs/research.js','utf8'), {document:{getElementById:id=>nodes[id]},WebSocket:FakeSocket,completedCandles,findSignals,Date,Number,Math,Map,Set,Array,JSON,Error,Blob,URL,AbortController,window:{addEventListener(){}},setTimeout,clearTimeout});
   const running = nodes['study-run'].onclick();
@@ -121,4 +122,69 @@ test('cancellation stops the public request and resets the controls', async () =
   assert.equal(nodes['study-run'].disabled,false);
   assert.equal(nodes['study-cancel'].hidden,true);
   assert.match(nodes['study-status'].textContent,/cancelled/i);
+});
+
+// The signal candle closes at signalTime; the 15-minute target is the close
+// of the third following five-minute candle, not its open or the first close.
+function signalFixture(signalEpoch, future = [2, 2, 4], initial = 2, cross = 3) {
+  return Array.from({length:21}, (_,i)=>candle(signalEpoch-(20-i)*PERIOD, i===20?cross:initial))
+    .concat(future.map((value,i)=>candle(signalEpoch+(i+1)*PERIOD,value)));
+}
+
+test('5 and 15 minute horizons use the correct close, including exact price equality', () => {
+  const b=bounds(NOW,7), signalEpoch=b.end-8*PERIOD;
+  const raw=signalFixture(signalEpoch,[2, 2, 4]);
+  const five=analyze(raw,NOW,7,5), fifteen=analyze(raw,NOW,7,15);
+  const a=five.signals.find(s=>s.epoch===signalEpoch), z=fifteen.signals.find(s=>s.epoch===signalEpoch);
+  assert.equal(a.direction,'CALL'); assert.equal(a.comparison,'Lower'); assert.equal(a.nextPrice,2);
+  assert.equal(z.direction,'CALL'); assert.equal(z.comparison,'Higher'); assert.equal(z.nextPrice,4);
+  assert.equal(analyze(signalFixture(signalEpoch,[2,2,3]),NOW,7,15).signals.find(s=>s.epoch===signalEpoch).comparison,'Unchanged');
+  const put=analyze(signalFixture(signalEpoch,[4,4,1],3,2),NOW,7,15).signals.find(s=>s.epoch===signalEpoch);
+  assert.equal(put.direction,'PUT'); assert.equal(put.comparison,'Lower');
+  const csvText=csv(fifteen);
+  assert.match(csvText,/horizon_minutes,signal_close,target_close_time_utc,target_candle_close/);
+  assert.match(csvText,/,CALL,15,3,.*?,4,Higher/);
+  assert.throws(()=>analyze(raw,NOW,7,10));
+});
+
+test('15 minute outcomes require every completed future candle and never cross gaps or off-grid bars', () => {
+  const b=bounds(NOW,7), signalEpoch=b.end-8*PERIOD;
+  for (let missing=1; missing<=3; missing++) {
+    const raw=signalFixture(signalEpoch,[4,4,4]).filter(c=>c.epoch!==signalEpoch+missing*PERIOD);
+    const r=analyze(raw,NOW,7,15), signal=r.signals.find(s=>s.epoch===signalEpoch);
+    assert.equal(signal.comparison,null,`missing future candle ${missing}`);
+    assert.equal(signal.nextPrice,null);
+  }
+  for (let step=1; step<=3; step++) {
+    const raw=signalFixture(signalEpoch,[4,4,4]);
+    raw.splice(20+step,0,candle(signalEpoch+step*PERIOD-50,4));
+    const signal=analyze(raw,NOW,7,15).signals.find(s=>s.epoch===signalEpoch);
+    assert.equal(signal.comparison,null,`off-grid before candle ${step}`);
+  }
+  // An off-grid partial bar after an aligned candle starts is also inside
+  // the interval, even when there is no next candle to carry breakBefore.
+  for (let step=1; step<=3; step++) {
+    const raw=signalFixture(signalEpoch,[4,4,4]);
+    raw.push(candle(signalEpoch+step*PERIOD+50,4)); raw.sort((a,b)=>a.epoch-b.epoch);
+    const signal=analyze(raw,NOW,7,15).signals.find(s=>s.epoch===signalEpoch);
+    assert.equal(signal.comparison,null,`off-grid inside candle ${step}`);
+  }
+  // Last 5-minute candle is not complete when the study window ends.
+  const nearEnd=signalFixture(b.end-3*PERIOD,[4,4,4]);
+  const r=analyze(nearEnd,NOW,7,15);
+  assert.equal(r.signals.find(s=>s.epoch===b.end-3*PERIOD).comparison,null);
+  assert.equal(analyze(nearEnd,NOW,7,5).signals.find(s=>s.epoch===b.end-3*PERIOD).comparison,'Higher');
+});
+
+test('split comparison enforces the full 15-minute horizon including exact boundary', () => {
+  const b=bounds(NOW,30);
+  assert.equal(b.split%PERIOD,0);
+  // For a close exactly at the split, the target belongs to the earlier period.
+  let signalEpoch=b.split-4*PERIOD;
+  let r=analyze(signalFixture(signalEpoch,[4,4,4]),NOW,30,15);
+  assert.equal(r.earlier.total,1); assert.equal(r.earlier.matched,1);
+  // Shift one candle later: target crosses the boundary even though all data exists.
+  signalEpoch+=PERIOD;
+  r=analyze(signalFixture(signalEpoch,[4,4,4]),NOW,30,15);
+  assert.equal(r.totals.matched,1); assert.equal(r.earlier.unavailable,1);
 });

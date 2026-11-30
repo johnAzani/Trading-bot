@@ -39,20 +39,31 @@ def demo_accounts(client_id: str, token: str, opener=None) -> list[dict]:
         code = {401: 'unauthorized', 403: 'forbidden', 429: 'rate_limited'}.get(exc.code, 'http_error')
         raise AccountError('Deriv rejected the account request.', code) from None
     except (ValueError, UnicodeError):
-        raise AccountError('Deriv returned an invalid response.', 'invalid_response') from None
+        raise AccountError('Deriv returned invalid JSON.', 'invalid_json') from None
     except OSError:
         raise AccountError('Could not reach the Deriv API.', 'network_error') from None
     if not isinstance(document, dict) or not isinstance(document.get('data'), list):
-        raise AccountError('Deriv returned an invalid account list.', 'invalid_response')
+        raise AccountError('Deriv returned an invalid account list.', 'invalid_envelope')
     results = []
     for account in document['data']:
         if not isinstance(account, dict) or account.get('account_type') != 'demo' or account.get('status') != 'active':
             continue
         account_id, currency, balance = account.get('account_id'), account.get('currency'), account.get('balance')
         if (not isinstance(account_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', account_id)
-                or not isinstance(currency, str) or not re.fullmatch(r'[A-Za-z0-9]{1,12}', currency)
-                or isinstance(balance, bool) or not isinstance(balance, (int, float)) or not math.isfinite(balance)):
-            raise AccountError('Deriv returned invalid demo account details.', 'invalid_response')
+                or not isinstance(currency, str) or not re.fullmatch(r'[A-Za-z0-9]{1,12}', currency)):
+            raise AccountError('Deriv returned invalid demo account details.', 'invalid_account')
+        # Deriv's own account example represents balance as a decimal string,
+        # while its API schema also permits JSON numbers. Accept both safely.
+        if isinstance(balance, str) and len(balance) <= 128 and re.fullmatch(r'-?[0-9]+(?:\.[0-9]+)?', balance):
+            balance = float(balance)
+        if isinstance(balance, bool) or not isinstance(balance, (int, float)):
+            raise AccountError('Deriv returned an invalid demo balance.', 'invalid_balance')
+        try:
+            valid_balance = math.isfinite(balance)
+        except OverflowError:
+            valid_balance = False
+        if not valid_balance:
+            raise AccountError('Deriv returned an invalid demo balance.', 'invalid_balance')
         results.append({'account_id': account_id, 'currency': currency, 'balance': balance})
     if not results:
         raise AccountError('No active demo Options account was returned. Check the account and token permissions.', 'no_demo')

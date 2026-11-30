@@ -21,7 +21,10 @@ def main() -> int:
             'rate_limited': 'Deriv returned HTTP 429. Wait before trying again.',
             'http_error': 'Deriv rejected the request with an HTTP error.',
             'network_error': 'Could not reach the Deriv API. Check service availability.',
-            'invalid_response': 'Deriv returned an unexpected response format.',
+            'invalid_json': 'Deriv returned a non-JSON or unreadable response.',
+            'invalid_envelope': 'Deriv returned an unexpected account-list structure.',
+            'invalid_account': 'Deriv returned unexpected demo account ID or currency fields.',
+            'invalid_balance': 'Deriv returned an unexpected demo balance format.',
             'no_demo': 'No active demo Options account was returned. Confirm a Deriv Options demo account exists.',
         }
         print('Demo account check failed: ' + reasons.get(exc.code, 'Check account access, secrets and API permissions.'), file=sys.stderr)

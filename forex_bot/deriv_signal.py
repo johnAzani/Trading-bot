@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sys
 import time
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 
 from .deriv import PUBLIC_URL, SYMBOL
 
@@ -18,8 +18,11 @@ class SignalError(Exception):
     pass
 
 
-def compute_signal(candles: object, now: int) -> str:
+def compute_signal(candles: object, now: int, *, symbol: str = SYMBOL) -> str:
     """Crossover on the latest two complete 5-minute windows. Fail closed on gaps/staleness."""
+    if symbol not in (SYMBOL, 'R_100'):
+        raise SignalError('Unsupported market.')
+    max_price = Decimal('1000') if symbol == SYMBOL else Decimal('1000000000')
     if not isinstance(candles, list):
         raise SignalError('Unexpected candle data.')
     completed = []
@@ -38,7 +41,7 @@ def compute_signal(candles: object, now: int) -> str:
             raise SignalError('Invalid closing price.')
         try:
             close = Decimal(str(value))
-            if not close.is_finite() or close <= 0 or close > 1000:
+            if not close.is_finite() or close <= 0 or close > max_price or close.as_tuple().exponent < -12:
                 raise ValueError
         except (InvalidOperation, ValueError):
             raise SignalError('Invalid closing price.') from None
@@ -53,8 +56,12 @@ def compute_signal(candles: object, now: int) -> str:
     if now - (data[-1][0] + PERIOD) > MAX_AGE:
         raise SignalError('Market data is stale; market may be closed.')
     prices = [price for _, price in data]
-    previous = sum(prices[-FAST-1:-1]) / FAST - sum(prices[-SLOW-1:-1]) / SLOW
-    current = sum(prices[-FAST:]) / FAST - sum(prices[-SLOW:]) / SLOW
+    # 20 is exactly four times 5: compare integer-weighted sums without
+    # division or rounded SMA values, matching the browser replay.
+    with localcontext() as ctx:
+        ctx.prec = 80
+        previous = 4 * sum(prices[-FAST-1:-1]) - sum(prices[-SLOW-1:-1])
+        current = 4 * sum(prices[-FAST:]) - sum(prices[-SLOW:])
     if previous <= 0 and current > 0:
         return 'UP crossover'
     if previous >= 0 and current < 0:
@@ -62,8 +69,10 @@ def compute_signal(candles: object, now: int) -> str:
     return 'No crossover'
 
 
-def request_candles(ws) -> list:
-    ws.send(json.dumps({'ticks_history': SYMBOL, 'end': 'latest', 'count': 30,
+def request_candles(ws, *, symbol: str = SYMBOL) -> list:
+    if symbol not in (SYMBOL, 'R_100'):
+        raise SignalError('Unsupported market.')
+    ws.send(json.dumps({'ticks_history': symbol, 'end': 'latest', 'count': 30,
                         'style': 'candles', 'granularity': PERIOD, 'req_id': 1}))
     for _ in range(100):
         try:

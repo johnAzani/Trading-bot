@@ -32,6 +32,12 @@ def reconcile(ws, journal: GitHubJournal, account_id: str, clock=time.time) -> s
     contract = request(ws, {'proposal_open_contract': 1, 'contract_id': body['contract_id']}, 7, 'proposal_open_contract')
     if contract.get('contract_id') != body['contract_id'] or contract.get('currency') != 'USD':
         raise JournalError('Contract identity could not be verified.')
+    symbol = body.get('symbol')
+    if symbol is not None:
+        if symbol not in ('frxEURUSD', 'R_100') or contract.get('underlying_symbol') != symbol:
+            raise JournalError('Contract market could not be verified; journal remains open.')
+        if contract.get('contract_type') != body.get('direction'):
+            raise JournalError('Contract direction could not be verified; journal remains open.')
     sold = contract.get('is_sold')
     if sold is not True and not (type(sold) is int and sold == 1):
         return 'Demo contract is not confirmed settled. Journal remains open.'

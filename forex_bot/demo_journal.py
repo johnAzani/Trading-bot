@@ -59,8 +59,9 @@ class GitHubJournal:
                 return found
         raise JournalError('Journal is too large to check safely.')
 
-    def reserve(self, epoch: int, direction: str, now: int, account_hash: str) -> int:
+    def reserve(self, epoch: int, direction: str, now: int, account_hash: str, *, symbol: str = 'frxEURUSD') -> int:
         if (type(epoch) is not int or epoch < 0 or direction not in ('CALL', 'PUT')
+                or symbol not in ('frxEURUSD', 'R_100')
                 or not isinstance(account_hash, str) or not re.fullmatch(r'[0-9a-f]{64}', account_hash)):
             raise JournalError('Invalid trade signal.')
         day = datetime.fromtimestamp(now, timezone.utc).strftime('%Y-%m-%d')
@@ -74,7 +75,7 @@ class GitHubJournal:
             raise JournalError('The daily limit of three demo reservations is reached.')
         body = json.dumps({'version': 1, 'status': 'reserved', 'candle': epoch,
                            'direction': direction, 'stake_usd': '1.00',
-                           'account_hash': account_hash}, sort_keys=True)
+                           'account_hash': account_hash, 'symbol': symbol}, sort_keys=True)
         result = self._call('', 'POST', {'title': title, 'body': body})
         if (not isinstance(result, dict) or type(result.get('number')) is not int or result['number'] <= 0
                 or result.get('title') != title or result.get('state') != 'open'):

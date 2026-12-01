@@ -1,0 +1,43 @@
+name: Volatility 100 demo trade (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'At most one $1 virtual Volatility 100 contract if a crossover and all checks pass'
+        type: choice
+        required: true
+        default: 'NO'
+        options:
+          - 'NO'
+          - PLACE_ONE_SYNTHETIC_DEMO_TRADE
+
+permissions:
+  contents: read
+  issues: write
+
+# Shared with EUR/USD and reconciliation so all use the same journal lock.
+concurrency:
+  group: deriv-demo-trading
+  cancel-in-progress: false
+
+jobs:
+  trade:
+    if: github.ref == 'refs/heads/main' && inputs.confirm == 'PLACE_ONE_SYNTHETIC_DEMO_TRADE'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out project
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install dependency
+        run: 'python3 -m pip install --require-hashes --only-binary=:all: -r requirements-trading.txt'
+      - name: Run one synthetic demo strategy cycle
+        env:
+          DERIV_APP_ID: ${{ secrets.DERIV_APP_ID }}
+          DERIV_API_TOKEN: ${{ secrets.DERIV_API_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DEMO_TRADING_ENABLED: ${{ vars.DEMO_TRADING_ENABLED }}
+          CONFIRM_DEMO_TRADE: ${{ inputs.confirm }}
+        run: python3 -m forex_bot.deriv_synthetic_trade

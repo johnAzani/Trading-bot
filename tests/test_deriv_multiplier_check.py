@@ -57,6 +57,26 @@ class CheckTests(unittest.TestCase):
             ws=Socket();setattr(ws,prop,value)
             result=inspect(ws,'D1',lambda:NOW)
             self.assertTrue(all(r['base']=='invalid or stale response' and r['stop']=='invalid or stale response' for r in result))
+    def test_malformed_contract_list_fails_before_quotes(self):
+        class Malformed(Socket):
+            def recv(self):
+                if 'contracts_for' in self.sent[-1]:
+                    return json.dumps({'req_id':2,'msg_type':'contracts_for','contracts_for':{'available':'not a list'}})
+                return super().recv()
+        ws=Malformed()
+        with self.assertRaises(CheckError): inspect(ws,'D1',lambda:NOW)
+        self.assertEqual(len(ws.sent),2)
+
+    def test_wrong_symbol_contracts_are_not_used(self):
+        class WrongSymbol(Socket):
+            def recv(self):
+                data=json.loads(super().recv())
+                if data.get('msg_type')=='contracts_for':
+                    for item in data['contracts_for']['available']: item['underlying_symbol']='frxEURUSD'
+                return json.dumps(data)
+        ws=WrongSymbol();r=inspect(ws,'D1',lambda:NOW)
+        self.assertTrue(all(not x['advertised'] for x in r)); self.assertEqual(len(ws.sent),2)
+
     def test_stop_amount_missing_or_wrong_is_unconfirmed(self):
         for val in (None,.5,-.4,'NaN'):
             ws=Socket();ws.stop=val

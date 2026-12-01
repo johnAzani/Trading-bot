@@ -1,0 +1,21 @@
+const { chromium } = require('playwright');
+const path = require('path');
+(async()=>{
+ const browser=await chromium.launch({headless:true});
+ const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+ const errors=[]; page.on('pageerror', e=>errors.push(e.message));
+ await page.goto('file://'+path.resolve('docs/trailing.html'));
+ await page.click('#run');
+ const summary=await page.textContent('#summary');
+ if (!summary.includes('PAPER ONLY') || !summary.includes('100 quotes') || await page.locator('#trades tr').count() < 1) throw Error(`Example failed: ${summary}`);
+ await page.fill('#stop','0'); await page.click('#run');
+ if (!(await page.textContent('#summary')).includes('Cannot run replay')) throw Error('Invalid inputs accepted');
+ await page.setInputFiles('#file',{name:'bad.csv',mimeType:'text/csv',buffer:Buffer.from('timestamp,bid,ask\nnot-a-date,1,2\n')});
+ await page.fill('#stop','1'); await page.click('#run');
+ if (!(await page.textContent('#summary')).includes('Cannot run replay')) throw Error('Invalid CSV accepted');
+ await page.click('#example'); await page.click('#run');
+ if (!(await page.textContent('#summary')).includes('PAPER ONLY')) throw Error('Example reset failed');
+ if (errors.length) throw Error(errors.join('; '));
+ console.log('Mobile viewport: invented paper replay, invalid parameter/CSV rejection and reset passed; no broker access.');
+ await browser.close();
+})().catch(e=>{console.error(e);process.exit(1)});

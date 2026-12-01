@@ -12,9 +12,9 @@ import sys
 import time
 from decimal import Decimal, InvalidOperation
 
-from .demo_journal import GitHubJournal, JournalError
-from .deriv_account import AccountError, demo_accounts
-from .deriv_demo import DemoError, STAKE, demo_socket_url, get_demo_socket_url, request, validate_account
+from .demo_journal import GitHubJournal
+from .deriv_account import demo_accounts
+from .deriv_demo import STAKE, demo_socket_url, get_demo_socket_url, request, validate_account
 from .deriv_signal import PERIOD, SignalError, compute_signal, request_candles
 
 

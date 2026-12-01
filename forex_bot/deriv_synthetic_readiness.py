@@ -5,11 +5,9 @@ import os
 import sys
 import time
 
-from .demo_journal import GitHubJournal, JournalError
-from .deriv_account import AccountError
-from .deriv_demo import DemoError
+from .demo_journal import GitHubJournal
 from .deriv_signal import PERIOD, SignalError, compute_signal, request_candles
-from .deriv_trade import TradeError, assert_balance, assert_empty_portfolio, open_demo_socket
+from .deriv_trade import assert_balance, assert_empty_portfolio, open_demo_socket
 
 
 def check(ws, account_id: str, journal: GitHubJournal, clock=time.time) -> str:
@@ -49,7 +47,7 @@ def main() -> int:
             print(check(ws, account['account_id'], journal))
         finally:
             ws.close()
-    except (AccountError, DemoError, JournalError, SignalError, TradeError, OSError, websocket.WebSocketException):
+    except Exception:
         print('Readiness check failed or was blocked. Review the demo journal and account; no orders sent.', file=sys.stderr)
         return 2
     print('Read-only check: no journal writes, proposal purchases, buy or sell requests. Conditions may change before a trade.')

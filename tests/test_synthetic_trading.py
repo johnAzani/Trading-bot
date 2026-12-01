@@ -71,6 +71,20 @@ class SyntheticTradingTests(unittest.TestCase):
                 execute(ws,{'account_id':'D1'},journal,lambda:NOW,symbol=market)
             self.assertFalse(any('buy' in r for r in ws.sent))
 
+    def test_journal_update_failure_after_buy_keeps_reservation_locked(self):
+        class UpdateFailure(MemoryJournal):
+            def update(self, *args, **kwargs):
+                raise JournalError('mock journal outage')
+        j, ws = UpdateFailure(), SyntheticSocket()
+        with self.assertRaises(JournalError):
+            execute(ws,{'account_id':'D1'},j,lambda:NOW,symbol='R_100')
+        self.assertEqual(sum('buy' in r for r in ws.sent),1)
+        self.assertEqual(json.loads(j.items[0]['body'])['status'],'reserved')
+        second = SyntheticSocket()
+        with self.assertRaises(JournalError):
+            execute(second,{'account_id':'D1'},j,lambda:NOW,symbol='R_100')
+        self.assertFalse(any('buy' in r for r in second.sent))
+
     def test_no_crossover_unknown_symbol_and_stale_data_never_buy(self):
         ws=SyntheticSocket(side='none'); j=MemoryJournal()
         self.assertIn('No crossover',execute(ws,{'account_id':'D1'},j,lambda:NOW,symbol='R_100'))

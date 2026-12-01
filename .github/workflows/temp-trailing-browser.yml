@@ -13,5 +13,4 @@ jobs:
         with:
           persist-credentials: false
       - run: npm install --no-save --no-package-lock playwright@1.52.0
-      - run: npx playwright install --with-deps chromium
       - run: node diagnostic/trailing-browser.cjs

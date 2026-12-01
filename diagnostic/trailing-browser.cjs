@@ -1,7 +1,7 @@
 const { chromium } = require('playwright');
 const path = require('path');
 (async()=>{
- const browser=await chromium.launch({headless:true});
+ const browser=await chromium.launch({headless:true,executablePath:'/usr/bin/google-chrome'});
  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  const errors=[]; page.on('pageerror', e=>errors.push(e.message));
  await page.goto('file://'+path.resolve('docs/trailing.html'));

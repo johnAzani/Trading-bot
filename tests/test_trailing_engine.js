@@ -51,3 +51,24 @@ test('price break-even does not guarantee positive net after commission or gap',
   const t=simulate(q([10,9,10,10,11.3,10.5,10]),{...p,trailTrigger:99,commission:.7}).trades[0];
   almost(t.finalStop,10.2); assert.ok(t.pnl<0);
 });
+
+test('summary measures net trade outcomes with flat trades in denominator',()=>{
+  const s=require('../docs/trailing-engine.js').summarize([{pnl:1},{pnl:1},{pnl:0},{pnl:-3,reason:'end of sample'}]);
+  assert.deepEqual([s.count,s.wins,s.losses,s.flats,s.forced],[4,2,1,1,1]);
+  almost(s.winRate,.5); almost(s.net,-1); almost(s.expectancy,-.25);
+  almost(s.averageWin,1); almost(s.averageLoss,3); almost(s.profitFactor,2/3);
+  almost(s.interval[0],.15003898915214947); almost(s.interval[1],.8499610108478506);
+});
+test('high winning percentage does not imply positive profitability',()=>{
+  const s=require('../docs/trailing-engine.js').summarize([...Array.from({length:95},()=>({pnl:1})),...Array.from({length:5},()=>({pnl:-30}))]);
+  almost(s.winRate,.95); almost(s.net,-55); assert.ok(s.profitFactor<1); assert.ok(s.interval[0]<.95);
+});
+test('undefined and boundary metrics are explicit',()=>{
+  const {summarize}=require('../docs/trailing-engine.js');
+  const empty=summarize([]); assert.equal(empty.winRate,null); assert.equal(empty.interval,null); assert.equal(empty.expectancy,null);
+  const all=summarize(Array.from({length:100},()=>({pnl:1})));
+  assert.equal(all.profitFactor,null); almost(all.interval[0],.9630065017930143); almost(all.interval[1],1);
+  const none=summarize(Array.from({length:100},()=>({pnl:-1})));
+  almost(none.interval[0],0); almost(none.interval[1],.03699349820698568); assert.equal(none.averageWin,null);
+  assert.throws(()=>summarize([{pnl:NaN}]));
+});

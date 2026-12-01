@@ -91,5 +91,30 @@
     if (pos) close(quotes[quotes.length-1], 'end of sample');
     return {trades, net, drawdown, skipped, rows:quotes.length};
   }
-  return {parseCsv, simulate};
+  // Descriptive net P&L metrics. Flat outcomes count in the total denominator.
+  // Wilson is an illustrative binomial interval, not valid inference for
+  // dependent trades or strategies selected by repeated trials.
+  function summarize(trades) {
+    if (!Array.isArray(trades) || trades.some(t => !t || !Number.isFinite(t.pnl))) throw Error('Invalid trade results.');
+    let wins=0, losses=0, flats=0, grossProfit=0, grossLoss=0, forced=0;
+    for (const t of trades) {
+      if (t.pnl>0) { wins++; grossProfit+=t.pnl; }
+      else if (t.pnl<0) { losses++; grossLoss-=t.pnl; }
+      else flats++;
+      if (t.reason==='end of sample') forced++;
+    }
+    const count=trades.length, net=grossProfit-grossLoss;
+    let interval=null;
+    if (count) {
+      const z=1.959963984540054, phat=wins/count, z2=z*z, denominator=1+z2/count;
+      const center=(phat+z2/(2*count))/denominator;
+      const half=z*Math.sqrt((phat*(1-phat)/count)+(z2/(4*count*count)))/denominator;
+      interval=[Math.max(0,center-half), Math.min(1,center+half)];
+    }
+    return {count,wins,losses,flats,forced,net,grossProfit,grossLoss,
+      winRate:count?wins/count:null, expectancy:count?net/count:null,
+      averageWin:wins?grossProfit/wins:null, averageLoss:losses?grossLoss/losses:null,
+      profitFactor:grossLoss>0?grossProfit/grossLoss:null, interval};
+  }
+  return {parseCsv, simulate, summarize};
 });

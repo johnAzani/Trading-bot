@@ -1,0 +1,22 @@
+name: Volatility 100 multiplier demo check (read-only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out project
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install dependency
+        run: 'python3 -m pip install --require-hashes --only-binary=:all: -r requirements-trading.txt'
+      - name: Check demo multiplier quotes without trading
+        env:
+          DERIV_APP_ID: ${{ secrets.DERIV_APP_ID }}
+          DERIV_API_TOKEN: ${{ secrets.DERIV_API_TOKEN }}
+        run: python3 -m forex_bot.deriv_multiplier_check

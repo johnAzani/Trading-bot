@@ -1,19 +1,28 @@
+"""Exercise production parser against public data, with a synthetic mock balance."""
 import json
+import time
 import websocket
-ws=websocket.create_connection('wss://api.derivws.com/trading/v1/options/ws/public',timeout=15,redirect_limit=0)
-def request(payload):
-    ws.send(json.dumps(payload))
-    return json.loads(ws.recv())
+from forex_bot.deriv_multiplier_check import inspect
+
+class Socket:
+    def __init__(self):
+        self.ws=websocket.create_connection('wss://api.derivws.com/trading/v1/options/ws/public',timeout=15,redirect_limit=0)
+        self.mock=False
+    def send(self, data):
+        obj=json.loads(data);self.mock='balance' in obj
+        if not self.mock:
+            # Defense in depth; never send any account or order operation.
+            assert set(obj).isdisjoint({'buy','sell','cancel','contract_update','authorize','balance'})
+            self.ws.send(data)
+    def recv(self):
+        if self.mock:
+            return json.dumps({'req_id':1,'msg_type':'balance','balance':{'loginid':'PUBLIC-MOCK','currency':'USD','balance':1000}})
+        return self.ws.recv()
+
+ws=Socket()
 try:
-    info=request({'contracts_for':'R_100','req_id':1})
-    available=info.get('contracts_for',{}).get('available',[])
-    out={'requests':'public only; no account credentials, buy, sell, or contract updates','contracts':[],'quotes':[]}
-    for item in available:
-        if item.get('contract_type') in ('MULTUP','MULTDOWN'):
-            out['contracts'].append({'type':item.get('contract_type'),'symbol':item.get('underlying_symbol'),'multipliers':item.get('multiplier_range')})
-    for d in ('MULTUP','MULTDOWN'):
-        response=request({'proposal':1,'amount':1,'basis':'stake','contract_type':d,'currency':'USD','multiplier':40,'limit_order':{'stop_loss':0.5},'underlying_symbol':'R_100','req_id':2 if d=='MULTUP' else 3})
-        prop=response.get('proposal') or {}; error=response.get('error') or {}
-        out['quotes'].append({'type':d,'success':response.get('msg_type')=='proposal' and not error and bool(prop),'error_code':error.get('code'),'ask_price':prop.get('ask_price'),'commission':prop.get('commission'),'spot_time':prop.get('spot_time'),'stop_loss_amount':(prop.get('limit_order') or {}).get('stop_loss',{}).get('order_amount')})
-    with open('diagnostic/public-result.json','w') as f: json.dump(out,f,indent=2)
-finally: ws.close()
+    result=inspect(ws,'PUBLIC-MOCK',time.time)
+    with open('diagnostic/public-result.json','w') as f:
+        json.dump({'public_only':True,'balance_is_mock':True,'no_orders':True,'production_parser_results':result},f,indent=2)
+finally:
+    ws.ws.close()

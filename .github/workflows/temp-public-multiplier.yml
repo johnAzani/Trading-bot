@@ -14,7 +14,7 @@ jobs:
         with:
           persist-credentials: false
       - run: 'python3 -m pip install --require-hashes --only-binary=:all: -r requirements-trading.txt'
-      - run: python3 diagnostic/public_multiplier.py
+      - run: python3 -m diagnostic.public_multiplier
       - name: Public-only summary
         if: always()
         env:

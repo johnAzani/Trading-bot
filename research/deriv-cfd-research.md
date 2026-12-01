@@ -10,6 +10,10 @@ The user's desired ability to ride a move, tighten a stop and aim for break-even
 
 **Recommendation:** research Deriv cTrader demo first because the user has a phone and cTrader documents free mobile-controlled cloud cBots; confirm account, exact instrument and terms before implementing a demo executor. This is a candidate, not a claim that it is available or suitable for this account. Demo automated execution remains **not implemented**. No real-money mode should be built or enabled from this research alone.
 
+### Direction change: continue with the existing Deriv connection
+
+The user chose not to pursue cTrader. Continue research on the existing direct Options API. A public-only discovery for `R_100` returned multiplier types with 40x in the advertised ranges and sample $1 UP/DOWN proposals both without and with a $0.50 loss limit. In the stop sample the proposal response showed `order_amount` of -0.50; no purchase, update or protected position was made. Public availability is not account eligibility and 40x is not a risk recommendation. The separate manual demo multiplier discovery workflow checks account-specific availability and fresh sample proposals only. It is mock-tested; account-specific results are not yet known. This does **not** establish actual stop execution or that trailing/break-even adjustments are supported. No multiplier trading implementation exists; existing fixed-payout options behavior stays separate.
+
 ## 1. Which product?
 
 | Question | Existing Rise/Fall option | Multiplier | CFD via cTrader/MT5 |

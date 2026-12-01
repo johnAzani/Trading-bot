@@ -11,8 +11,7 @@ from decimal import Decimal, InvalidOperation
 from .deriv_account import demo_accounts
 from .deriv_demo import STAKE, demo_socket_url, get_demo_socket_url, request, validate_account
 
-# Quote samples only, not the strategy's five-minute contract duration.
-EXAMPLE_DURATION_MINUTES = 15
+# These quote-only samples never change the trading strategy.
 
 
 # Only fixed messages and codes are printed. Never print broker responses or exceptions.
@@ -129,8 +128,10 @@ def proposal_request(ws, payload: dict, req_id: int, code: str) -> dict:
         raise QuoteError(code, 'network') from None
 
 
-def inspect_quotes(ws, account_id: str, clock=time.time) -> list[tuple[str, Decimal, Decimal, int]]:
+def inspect_quotes(ws, account_id: str, clock=time.time, *, symbol='frxEURUSD', duration=15) -> list[tuple[str, Decimal, Decimal, int]]:
     """Request fresh price proposals only; the returned IDs are never used."""
+    if (symbol, duration) not in {('frxEURUSD', 15), ('R_100', 5)}:
+        raise QuoteError('Q13')
     balance = checked_request(ws, {'balance': 1}, 1, 'balance', 'Q5')
     try:
         if balance.get('loginid') != account_id or balance.get('currency') != 'USD' or decimal_value(balance.get('balance')) < 100:
@@ -141,8 +142,8 @@ def inspect_quotes(ws, account_id: str, clock=time.time) -> list[tuple[str, Deci
     for req_id, direction, request_code, price_code, time_code in (
             (10, 'CALL', 'Q7', 'Q8', 'Q9'), (11, 'PUT', 'Q10', 'Q11', 'Q12')):
         proposal = proposal_request(ws, {'proposal': 1, 'amount': 1, 'basis': 'stake',
-                                        'contract_type': direction, 'currency': 'USD', 'duration': EXAMPLE_DURATION_MINUTES,
-                                        'duration_unit': 'm', 'underlying_symbol': 'frxEURUSD'},
+                                        'contract_type': direction, 'currency': 'USD', 'duration': duration,
+                                        'duration_unit': 'm', 'underlying_symbol': symbol},
                                    req_id, request_code)
         try:
             ask, payout = decimal_value(proposal.get('ask_price')), decimal_value(proposal.get('payout'))
@@ -158,7 +159,11 @@ def inspect_quotes(ws, account_id: str, clock=time.time) -> list[tuple[str, Deci
     return quotes
 
 
-def main() -> int:
+def main(sample='eurusd') -> int:
+    if sample not in ('eurusd', 'vol100'):
+        print('Invalid quote sample; no orders were sent.', file=sys.stderr)
+        return 2
+    label = '15-minute EUR/USD' if sample == 'eurusd' else '5-minute Volatility 100 (R_100) synthetic index'
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('GITHUB_REF') != 'refs/heads/main':
         print('Run this read-only check manually on main in GitHub Actions.', file=sys.stderr)
         return 2
@@ -172,7 +177,7 @@ def main() -> int:
     except ImportError:
         print('The demo connection dependency is missing.', file=sys.stderr)
         return 2
-    print('Read-only 15-minute EUR/USD example quotes; not the five-minute trading strategy. No orders will be sent.')
+    print(f'Read-only {label} example quotes; not the trading strategy. No orders will be sent.')
     stage = 'Q1'
     try:
         accounts = demo_accounts(app_id, token)
@@ -186,7 +191,10 @@ def main() -> int:
             if ws.handshake_response.status != 101:
                 raise QuoteError('Q4')
             stage = 'Q13'
-            quotes = inspect_quotes(ws, account['account_id'])
+            if sample == 'eurusd':
+                quotes = inspect_quotes(ws, account['account_id'])
+            else:
+                quotes = inspect_quotes(ws, account['account_id'], symbol='R_100', duration=5)
         finally:
             try:
                 ws.close()
@@ -200,7 +208,7 @@ def main() -> int:
         # Do not print account identifiers, session URLs, server bodies or tokens.
         print(f'{stage}: {DIAGNOSTICS[stage]} No orders were sent.', file=sys.stderr)
         return 2
-    print('Demo EUR/USD 15-minute options, $1 virtual stake, read-only example quote snapshots:')
+    print(f'Demo {label} options, $1 virtual stake, read-only example quote snapshots:')
     print('These are examples, not strategy signals. The demo trading strategy still requests five-minute contracts.')
     for direction, ask, payout, timestamp in quotes:
         when = datetime.fromtimestamp(timestamp, timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')

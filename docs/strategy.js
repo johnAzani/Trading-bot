@@ -8,7 +8,7 @@ const STRATEGY_SCALE = 12;
 
 // Fixed decimal arithmetic avoids floating-point equality errors in SMA crossings.
 // Values requiring more than 12 decimal places are rejected rather than rounded.
-function scaledPrice(value) {
+function scaledPrice(value, maxPrice = 1000n) {
   if ((typeof value !== 'number' && typeof value !== 'string') || String(value).length > 64) return null;
   const match = String(value).match(/^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/);
   if (!match) return null;
@@ -16,10 +16,10 @@ function scaledPrice(value) {
   const shift = STRATEGY_SCALE + exponent - fraction.length;
   if (!Number.isSafeInteger(exponent) || shift < 0 || shift > 30) return null;
   const result = BigInt(match[1] + fraction) * 10n ** BigInt(shift);
-  return result > 0n && result <= 1000n * 10n ** 12n ? result : null;
+  return result > 0n && result <= maxPrice * 10n ** 12n ? result : null;
 }
 
-function completedCandles(input, now) {
+function completedCandles(input, now, maxPrice = 1000n) {
   if (!Array.isArray(input)) throw new Error('Invalid candles');
   let previous = -1, breakBefore = false;
   const result = [];
@@ -29,8 +29,8 @@ function completedCandles(input, now) {
     // Deriv can return an off-grid partial candle at a market opening. It is
     // not usable for this strategy: skip it and break continuity explicitly.
     if (candle.epoch % STRATEGY_PERIOD) { breakBefore = true; continue; }
-    const close = scaledPrice(candle.close), open = scaledPrice(candle.open);
-    const high = scaledPrice(candle.high), low = scaledPrice(candle.low);
+    const close = scaledPrice(candle.close, maxPrice), open = scaledPrice(candle.open, maxPrice);
+    const high = scaledPrice(candle.high, maxPrice), low = scaledPrice(candle.low, maxPrice);
     if ([close, open, high, low].some(value => value === null) || low > open || low > close || high < open || high < close || high < low) throw new Error('Invalid candle prices');
     if (candle.epoch + STRATEGY_PERIOD <= now) {
       result.push({epoch: candle.epoch, close, price: Number(candle.close), open: Number(candle.open), high: Number(candle.high), low: Number(candle.low), breakBefore});

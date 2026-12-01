@@ -43,6 +43,39 @@ class QuoteTests(unittest.TestCase):
         for req in ws.sent[1:]:
             self.assertEqual((req['underlying_symbol'], req['duration'], req['amount'], req['currency']), ('frxEURUSD', 15, 1, 'USD'))
 
+    def test_synthetic_quote_has_fixed_read_only_parameters_and_rejects_other_markets(self):
+        ws = Socket()
+        result = inspect_quotes(ws, 'D1', lambda: NOW, symbol='R_100', duration=5)
+        self.assertEqual([r[0] for r in result], ['CALL','PUT'])
+        self.assertEqual([next(iter(q)) for q in ws.sent], ['balance','proposal','proposal'])
+        for req in ws.sent[1:]:
+            self.assertEqual((req['underlying_symbol'],req['duration'],req['amount'],req['currency'],req['basis']),('R_100',5,1,'USD','stake'))
+            self.assertNotIn('buy',req); self.assertNotIn('sell',req)
+        for symbol,duration in [('R_100',15),('frxEURUSD',5),('1HZ100V',5)]:
+            other=Socket()
+            with self.assertRaises(QuoteError):
+                inspect_quotes(other,'D1',lambda:NOW,symbol=symbol,duration=duration)
+            self.assertEqual(other.sent,[])
+
+    def test_synthetic_main_outputs_label_and_no_secrets(self):
+        import forex_bot.deriv_quote as module
+        env={'GITHUB_ACTIONS':'true','GITHUB_REF':'refs/heads/main','DERIV_APP_ID':'appidsecret','DERIV_API_TOKEN':'tokensecret'}
+        account={'account_id':'D1','currency':'USD','balance':1000}
+        ws=Socket(); ws.handshake_response=SimpleNamespace(status=101); ws.close=lambda:None
+        fake_websocket=SimpleNamespace(create_connection=lambda *a,**k:ws)
+        original=module.inspect_quotes
+        with patch.dict(os.environ,env,clear=True), patch.dict('sys.modules',{'websocket':fake_websocket}), \
+             patch.object(module,'demo_accounts',return_value=[account]), \
+             patch.object(module,'validate_account',return_value=account), \
+             patch.object(module,'get_demo_socket_url',return_value='safe-url'), \
+             patch.object(module,'demo_socket_url',return_value='safe-url'), \
+             patch.object(module,'inspect_quotes',side_effect=lambda sock,identity,**kw:original(sock,identity,lambda:NOW,**kw)), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main('vol100'),0)
+        text=output.getvalue(); self.assertIn('5-minute Volatility 100 (R_100)',text)
+        self.assertIn('not strategy signals',text); self.assertIn('No buy or sell',text)
+        self.assertNotIn('tokensecret',text); self.assertNotIn('a'*36,text)
+
     def test_reject_wrong_account_invalid_quote_and_stale(self):
         for ws, clock in [(Socket(wrong_account=True),lambda:NOW), (Socket(bad_quote='NaN'),lambda:NOW), (Socket(),lambda:NOW+61)]:
             with self.subTest(ws=ws), self.assertRaises(QuoteError):

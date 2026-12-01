@@ -72,9 +72,9 @@ test('rejects invalid or too large history and reports empty data honestly', () 
 test('browser requests bounded read-only pages and renders coverage', async () => {
   const fs = require('node:fs'), vm = require('node:vm');
   const {completedCandles, findSignals} = require('../docs/strategy.js');
-  const ids = ['study-run','study-cancel','study-days','study-horizon','study-status','study-results','study-requested','coverage-warning','stat-signals','stat-matched','stat-opposite','stat-unavailable','quality-requested','quality-actual','quality-candles','quality-missing','quality-gaps','quality-offgrid','study-split','split-earlier','split-later','study-daily','study-download'];
+  const ids = ['study-run','study-cancel','study-days','study-market','study-horizon','study-status','study-results','study-requested','coverage-warning','stat-signals','stat-matched','stat-opposite','stat-unavailable','quality-requested','quality-actual','quality-candles','quality-missing','quality-gaps','quality-offgrid','study-split','split-earlier','split-later','study-daily','study-download'];
   const element = () => ({textContent:'',hidden:false,children:[],disabled:false,value:'',addEventListener(k,f){this['on'+k]=f;},replaceChildren(...x){this.children=x;},append(...x){this.children.push(...x);}});
-  const nodes = Object.fromEntries(ids.map(id => [id, element()])); nodes['study-days'].value='7'; nodes['study-horizon'].value='15';
+  const nodes = Object.fromEntries(ids.map(id => [id, element()])); nodes['study-days'].value='7'; nodes['study-horizon'].value='15'; nodes['study-market'].value='frxEURUSD';
   const sent=[];
   class FakeSocket {
     constructor() {queueMicrotask(()=>this.onopen());}
@@ -109,9 +109,9 @@ test('ninety day study accepts a full window and warmup', () => {
 test('cancellation stops the public request and resets the controls', async () => {
   const fs = require('node:fs'), vm = require('node:vm');
   const {completedCandles, findSignals} = require('../docs/strategy.js');
-  const ids = ['study-run','study-cancel','study-days','study-horizon','study-status','study-results','study-download'];
+  const ids = ['study-run','study-cancel','study-days','study-market','study-horizon','study-status','study-results','study-download'];
   const element = () => ({hidden:false,disabled:false,value:'90',textContent:'',addEventListener(k,f){this['on'+k]=f;}});
-  const nodes = Object.fromEntries(ids.map(id=>[id,element()])); nodes['study-horizon'].value='15'; let closed=false;
+  const nodes = Object.fromEntries(ids.map(id=>[id,element()])); nodes['study-horizon'].value='15'; nodes['study-market'].value='frxEURUSD'; let closed=false;
   class FakeSocket {close(){closed=true;}}
   vm.runInNewContext(fs.readFileSync('docs/research.js','utf8'), {document:{getElementById:id=>nodes[id]},WebSocket:FakeSocket,completedCandles,findSignals,Date,Number,Math,Map,Set,Array,JSON,Error,Blob,URL,AbortController,window:{addEventListener(){}},setTimeout,clearTimeout});
   const running = nodes['study-run'].onclick();
@@ -187,4 +187,40 @@ test('split comparison enforces the full 15-minute horizon including exact bound
   signalEpoch+=PERIOD;
   r=analyze(signalFixture(signalEpoch,[4,4,4]),NOW,30,15);
   assert.equal(r.totals.matched,1); assert.equal(r.earlier.unavailable,1);
+});
+
+test('synthetic research uses large index prices and records the market without affecting EUR/USD bounds', () => {
+  const b=bounds(NOW,7), e=b.end-8*PERIOD;
+  const raw=signalFixture(e,[2001,2001,2004],2000,2002);
+  const r=analyze(raw,NOW,7,5,'R_100');
+  const signal=r.signals.find(s=>s.epoch===e);
+  assert.equal(signal.direction,'CALL'); assert.equal(signal.comparison,'Lower');
+  assert.equal(r.market,'R_100'); assert.match(csv(r),/market,signal_time_utc/);
+  assert.match(csv(r),/R_100,[^,]+,CALL,5,2002/);
+  assert.throws(()=>analyze(raw,NOW,7,5,'frxEURUSD'));
+  assert.throws(()=>analyze(raw,NOW,7,5,'__proto__'));
+  assert.throws(()=>analyze(raw,NOW,7,5,'1HZ100V'));
+});
+
+test('browser requests only the selected allowlisted market and labels results', async () => {
+  const fs=require('node:fs'), vm=require('node:vm');
+  const {completedCandles,findSignals}=require('../docs/strategy.js');
+  const ids=['study-run','study-cancel','study-days','study-market','study-horizon','study-status','study-results','study-requested','coverage-warning','stat-signals','stat-matched','stat-opposite','stat-unavailable','quality-requested','quality-actual','quality-candles','quality-missing','quality-gaps','quality-offgrid','study-split','split-earlier','split-later','study-daily','study-download'];
+  const element=()=>({textContent:'',hidden:false,children:[],disabled:false,value:'',addEventListener(k,f){this['on'+k]=f;},replaceChildren(...x){this.children=x;},append(...x){this.children.push(...x);}});
+  const nodes=Object.fromEntries(ids.map(id=>[id,element()]));
+  nodes['study-days'].value='7'; nodes['study-market'].value='R_100'; nodes['study-horizon'].value='5';
+  const sent=[];
+  class FakeSocket {
+    constructor(){queueMicrotask(()=>this.onopen());}
+    send(text){const request=JSON.parse(text); sent.push(request); const candles=[candle(request.start+300,2001)]; queueMicrotask(()=>this.onmessage({data:JSON.stringify({req_id:request.req_id,msg_type:'candles',candles})}));}
+    close(){}
+  }
+  vm.runInNewContext(fs.readFileSync('docs/research.js','utf8'),{document:{getElementById:id=>nodes[id],createElement:element},WebSocket:FakeSocket,completedCandles,findSignals,Date,Number,Math,Map,Set,Array,JSON,Error,Blob,URL,AbortController,window:{addEventListener(){}},setTimeout,clearTimeout});
+  await nodes['study-run'].onclick();
+  assert.equal(sent.length,1); assert.equal(sent[0].ticks_history,'R_100');
+  assert.ok(!('buy' in sent[0]) && !('authorize' in sent[0]));
+  assert.match(nodes['study-requested'].textContent,/Volatility 100 \(R_100\)/);
+  assert.equal(nodes['study-results'].hidden,false);
+  nodes['study-market'].value='__proto__'; await nodes['study-run'].onclick();
+  assert.equal(sent.length,1); assert.equal(nodes['study-results'].hidden,true);
 });

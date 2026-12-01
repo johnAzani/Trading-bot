@@ -28,16 +28,36 @@ def summarize(entries: list[dict]) -> tuple[int, int, int, Decimal, int]:
     return wins, losses, flat, total, unresolved
 
 
+def by_market(entries: list[dict]) -> dict[str, tuple[int, int, int, Decimal, int]]:
+    """Keep synthetic and forex results separate; old v1 entries predate synthetic."""
+    groups = {'frxEURUSD': [], 'R_100': [], 'unknown': []}
+    for entry in entries:
+        try:
+            body = json.loads(entry.get('body') or '')
+            if not isinstance(body, dict) or body.get('version') != 1:
+                market = 'unknown'
+            else:
+                market = body.get('symbol', 'frxEURUSD')
+                if market not in ('frxEURUSD', 'R_100'):
+                    market = 'unknown'
+        except (ValueError, TypeError):
+            market = 'unknown'
+        groups[market].append(entry)
+    return {market: summarize(group) for market, group in groups.items()}
+
+
 def main() -> int:
     repo, token = os.environ.get('GITHUB_REPOSITORY', ''), os.environ.get('GITHUB_TOKEN', '')
     try:
         entries = GitHubJournal(repo, token).entries()
-        wins, losses, flat, total, unresolved = summarize(entries)
+        groups = by_market(entries)
     except JournalError:
         print('Could not read the demo journal.', file=sys.stderr)
         return 2
-    print(f'Reconciled demo contracts: {wins + losses + flat} | Wins: {wins} | Losses: {losses} | Flat: {flat}')
-    print(f'Recorded virtual P&L: {total} USD | Unresolved or unverified entries: {unresolved}')
+    for symbol, label in (('frxEURUSD', 'EUR/USD (including legacy entries)'),
+                          ('R_100', 'Volatility 100'), ('unknown', 'Unknown market')):
+        wins, losses, flat, total, unresolved = groups[symbol]
+        print(f'{label}: {wins + losses + flat} reconciled | {wins} wins | {losses} losses | {flat} flat | virtual P&L {total} USD | {unresolved} unresolved or unverified')
     print('Demo results are not a guarantee of future results or live-trading performance.')
     return 0
 

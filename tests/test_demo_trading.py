@@ -37,6 +37,7 @@ class Socket:
         self.crossover = crossover
         self.reject_buy = reject_buy
         self.open_contracts = open_contracts
+        self.market = 'frxEURUSD'
     def send(self, raw):
         self.sent.append(json.loads(raw))
     def recv(self):
@@ -56,7 +57,7 @@ class Socket:
             result = {'msg_type': 'buy', 'buy': {'contract_id': 12, 'buy_price': '1.00'}}
         elif 'proposal_open_contract' in r:
             result = {'msg_type': 'proposal_open_contract', 'proposal_open_contract': {
-                'contract_id': 12, 'currency': 'USD', 'is_sold': 1, 'profit': '0.80'}}
+                'contract_id': 12, 'currency': 'USD', 'is_sold': 1, 'profit': '0.80', 'underlying_symbol': self.market, 'contract_type': 'CALL'}}
         else:
             raise AssertionError('Unexpected request')
         result['req_id'] = r['req_id']
@@ -114,7 +115,7 @@ class DemoTradeTests(unittest.TestCase):
 
     def test_journal_outage_stops_before_buy(self):
         class Broken(MemoryJournal):
-            def reserve(self, *args):
+            def reserve(self, *args, **kwargs):
                 raise JournalError('unavailable')
         ws = Socket()
         with self.assertRaises(JournalError):

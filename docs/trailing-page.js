@@ -16,7 +16,7 @@ $('file').addEventListener('change', async e=>{
   catch { if (current===selection) $('source').textContent='Could not read file'; }
 });
 $('run').addEventListener('click',()=>{
-  $('trades').replaceChildren();
+  $('trades').replaceChildren(); $('metrics').textContent=''; $('uncertainty').textContent='';
   try {
     const p={fast:5,slow:20};
     for(const key of ['units','stop','beTrigger','beBuffer','trailTrigger','trailDistance','slippage','commission']) {
@@ -27,6 +27,15 @@ $('run').addEventListener('click',()=>{
     const result=TrailingResearch.simulate(quotes,p);
     const wins=result.trades.filter(t=>t.pnl>0).length, losses=result.trades.filter(t=>t.pnl<0).length;
     $('summary').textContent=`PAPER ONLY · ${result.rows} quotes · ${result.trades.length} hypothetical trades (${wins} positive, ${losses} negative) · net ${result.net.toFixed(4)} P&L units · maximum realized drawdown ${result.drawdown.toFixed(4)} · ${result.skipped} entries skipped because initial stop was already crossed or invalid. Not actual Deriv results.`;
+    const stats=TrailingResearch.summarize(result.trades);
+    const n = x => x===null ? 'not defined' : x.toFixed(4);
+    const pct = x => (x*100).toFixed(1)+'%';
+    $('metrics').textContent=stats.count
+      ? `Observed net win rate ${pct(stats.winRate)} (research target 95%); ${stats.wins} positive, ${stats.losses} negative, ${stats.flats} flat; ${stats.forced} forced at sample end. Average net per trade ${n(stats.expectancy)}, average win ${n(stats.averageWin)}, average loss ${n(stats.averageLoss)}, profit factor ${n(stats.profitFactor)}. P&L units are illustrative.`
+      : 'No closed trades: win rate, average per trade and profit factor are not defined.';
+    $('uncertainty').textContent=stats.count
+      ? `Illustrative 95% Wilson interval for the observed net win rate: ${pct(stats.interval[0])}–${pct(stats.interval[1])}. Assumes independent, identically distributed trades; not reliable after tuning or for dependent trades and not a prediction. Sample-end closures and fabricated or unsuitable data can distort results.`
+      : '';
     if (result.trades.length>200) $('summary').textContent+=' Showing first 200 trades only.';
     for (const t of result.trades.slice(0,200)) {
       const tr=document.createElement('tr');

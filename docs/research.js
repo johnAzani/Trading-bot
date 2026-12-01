@@ -2,6 +2,7 @@
 
 // Public-data research only. Nothing in this file sends authentication or orders.
 (function () {
+  const MARKETS = Object.freeze({frxEURUSD: {name:'EUR/USD', maxPrice:1000n}, R_100: {name:'Volatility 100 (R_100)', maxPrice:1000000000n}});
   const PERIOD = 300, WARMUP = 25, MAX_PAGE_CANDLES = 5000, MAX_TOTAL_CANDLES = 27000, MAX_PAGES = 16;
   const source = typeof module !== 'undefined' && module.exports ? require('./strategy.js') : {completedCandles, findSignals};
 
@@ -22,12 +23,13 @@
     }
     return result;
   }
-  function analyze(raw, now, days, horizonMinutes = 15) {
+  function analyze(raw, now, days, horizonMinutes = 15, market = 'frxEURUSD') {
+    if (!Object.hasOwn(MARKETS, market)) throw new Error('Invalid market');
     const period = bounds(now, days);
     if (![5, 15].includes(horizonMinutes)) throw new Error('Invalid comparison horizon');
     const steps = horizonMinutes / 5;
     if (!Array.isArray(raw) || raw.length > MAX_TOTAL_CANDLES) throw new Error('Invalid candle response');
-    const normalized = source.completedCandles(raw, period.end);
+    const normalized = source.completedCandles(raw, period.end, MARKETS[market].maxPrice);
     const candles = normalized.filter(c => c.epoch >= period.start && c.epoch + PERIOD <= period.end);
     // Restrict the source to the requested warm-up and study period. The last
     // incomplete candle is excluded, so its future close cannot be used.
@@ -66,7 +68,7 @@
     }
     const offgrid = raw.filter(c => c && Number.isSafeInteger(c.epoch) && c.epoch >= period.start && c.epoch < period.end && c.epoch % PERIOD !== 0).length;
     return {
-      ...period, days, horizonMinutes, signals, totals: countSignals(signals), earlier: countSignals(early), later: countSignals(later),
+      ...period, days, horizonMinutes, market, signals, totals: countSignals(signals), earlier: countSignals(early), later: countSignals(later),
       daily: [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, values]) => ({day, ...countSignals(values)})),
       candleCount: candles.length, firstClose: candles.length ? candles[0].epoch + PERIOD : null,
       lastClose: candles.length ? candles[candles.length - 1].epoch + PERIOD : null,
@@ -79,9 +81,9 @@
     };
   }
   function csv(report) {
-    const rows = [['signal_time_utc','hypothetical_contract','horizon_minutes','signal_close','target_close_time_utc','target_candle_close','price_direction_comparison']];
+    const rows = [['market','signal_time_utc','hypothetical_contract','horizon_minutes','signal_close','target_close_time_utc','target_candle_close','price_direction_comparison']];
     for (const signal of report.signals) rows.push([
-      new Date(signal.time * 1000).toISOString(), signal.direction, report.horizonMinutes, signal.price,
+      report.market, new Date(signal.time * 1000).toISOString(), signal.direction, report.horizonMinutes, signal.price,
       new Date((signal.time + report.horizonMinutes * 60) * 1000).toISOString(),
       signal.nextPrice === null ? '' : signal.nextPrice, signal.comparison || 'unavailable',
     ]);
@@ -93,7 +95,7 @@
   const el = id => document.getElementById(id);
   const utc = epoch => new Date(epoch * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   let report = null, controller = null;
-  function readPublicCandles(period, signal) {
+  function readPublicCandles(period, signal, market) {
     return new Promise((resolve, reject) => {
       let ws, finished = false, timer, overallTimer, cursor = period.end, requestId = 0, pages = 0;
       const collected = new Map();
@@ -114,9 +116,9 @@
           return;
         }
         pages++; requestId++;
-        el('study-status').textContent = `Requesting public EUR/USD history · page ${pages} of up to ${MAX_PAGES}…`;
+        el('study-status').textContent = `Requesting public ${MARKETS[market].name} history · page ${pages} of up to ${MAX_PAGES}…`;
         try {
-          ws.send(JSON.stringify({ticks_history: 'frxEURUSD', start: period.requestStart, end: String(cursor), count: MAX_PAGE_CANDLES, style: 'candles', granularity: PERIOD, req_id: requestId}));
+          ws.send(JSON.stringify({ticks_history: market, start: period.requestStart, end: String(cursor), count: MAX_PAGE_CANDLES, style: 'candles', granularity: PERIOD, req_id: requestId}));
           clearTimeout(timer);
           timer = setTimeout(() => finish(new Error('The data request timed out. Please try again.')), 25000);
         } catch (_) { finish(new Error('Could not send the market-data request.')); }
@@ -171,7 +173,7 @@
   function show(value) { return value === null ? 'Not returned' : utc(value); }
   function splitText(stats) { return `${stats.total} signals · ${stats.matched} with · ${stats.opposite} against · ${stats.flat} flat · ${stats.unavailable} unavailable`; }
   function render(r) {
-    el('study-requested').textContent = `Requested ${r.days} calendar days ending ${utc(r.end)} · ${r.horizonMinutes}-minute close comparison.`;
+    el('study-requested').textContent = `${MARKETS[r.market].name} · requested ${r.days} calendar days ending ${utc(r.end)} · ${r.horizonMinutes}-minute close comparison.`;
     el('coverage-warning').textContent = !r.candleCount
       ? 'No completed candles returned. This study cannot assess the requested window.'
       : r.unobserved
@@ -209,12 +211,13 @@
     controller = new AbortController();
     el('study-cancel').hidden = false;
     el('study-results').hidden = true;
-    el('study-status').textContent = 'Requesting public EUR/USD candles from Deriv…';
+    el('study-status').textContent = 'Requesting public candles from Deriv…';
     try {
-      const now = Math.floor(Date.now() / 1000), days = Number(el('study-days').value), horizon = Number(el('study-horizon').value), period = bounds(now, days);
+      const now = Math.floor(Date.now() / 1000), days = Number(el('study-days').value), horizon = Number(el('study-horizon').value), market = el('study-market').value, period = bounds(now, days);
+      if (!Object.hasOwn(MARKETS, market)) throw new Error('Invalid market');
       if (![5, 15].includes(horizon)) throw new Error('Invalid comparison horizon');
-      const data = await readPublicCandles(period, controller.signal);
-      report = analyze(data.candles, now, days, horizon);
+      const data = await readPublicCandles(period, controller.signal, market);
+      report = analyze(data.candles, now, days, horizon, market);
       render(report);
       if (data.limitReached) el('coverage-warning').textContent += ' The 16-page request limit was reached before the start of the window; earlier history may be missing.';
       el('study-status').textContent = !report.candleCount ? 'No completed candles were returned for the selected window.' : report.unobserved ? 'Study complete, but some requested time slots have no candle. Review coverage before interpreting results.' : 'Study complete. Review the returned dates and data-quality notes.';
@@ -228,7 +231,7 @@
   el('study-download').addEventListener('click', () => {
     if (!report) return;
     const url = URL.createObjectURL(new Blob([csv(report)], {type:'text/csv;charset=utf-8'}));
-    const link = document.createElement('a'); link.href = url; link.download = `eurusd-signal-study-${report.days}d-${report.horizonMinutes}min.csv`;
+    const link = document.createElement('a'); link.href = url; link.download = `${report.market}-signal-study-${report.days}d-${report.horizonMinutes}min.csv`;
     document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 })();

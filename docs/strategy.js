@@ -137,7 +137,7 @@ if (typeof document !== 'undefined' && document.getElementById('strategy-chart')
     available = false;
     updateStatus();
     const message = explanations[reason] || explanations.unexpected;
-    el('strategy-diagnostic').textContent = `Chart version 7 · ${message}`;
+    el('strategy-diagnostic').textContent = `Chart version 8 · ${message}`;
     if (!lastCloseTime) {
       el('strategy-placeholder').hidden = false;
       el('strategy-placeholder').textContent = message;
@@ -146,11 +146,11 @@ if (typeof document !== 'undefined' && document.getElementById('strategy-chart')
   }
   function handleCandles(data) {
     let candles;
-    try { candles = completedCandles(data, Math.floor(Date.now() / 1000)); }
+    try { candles = completedCandles(data, Math.floor(Date.now() / 1000), 1000000000n); }
     catch (_) { unavailable('invalid'); return; }
     if (!candles.length) { unavailable('empty'); return; }
     available = true;
-    el('strategy-diagnostic').textContent = 'Chart version 7 · Public candle data received.';
+    el('strategy-diagnostic').textContent = 'Chart version 8 · Public candle data received.';
     lastCloseTime = candles[candles.length - 1].epoch + STRATEGY_PERIOD;
     updateStatus();
     savedCandles = candles;
@@ -270,7 +270,7 @@ if (typeof document !== 'undefined' && document.getElementById('strategy-chart')
   el('strategy-retry').addEventListener('click', () => {
     available = null;
     updateStatus();
-    el('strategy-diagnostic').textContent = 'Chart version 7 · Reconnecting to public candle data.';
+    el('strategy-diagnostic').textContent = 'Chart version 8 · Reconnecting to public candle data.';
     el('chart-reconnect').click();
   });
   window.strategyChart = {handleCandles, unavailable, updateStatus};

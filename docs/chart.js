@@ -2,7 +2,7 @@
 
 // Public, read-only market data. Never sends credentials, proposals or orders.
 const CHART_URL = 'wss://api.derivws.com/trading/v1/options/ws/public';
-const CHART_SYMBOL = 'frxEURUSD';
+const CHART_SYMBOL = 'R_100';
 const CHART_LIMIT = 200;
 const STALE_SECONDS = 60;
 
@@ -10,7 +10,7 @@ function validPoint(epoch, quote) {
   if (typeof epoch !== 'number' || !Number.isSafeInteger(epoch) || epoch <= 0) return null;
   if ((typeof quote !== 'number' && typeof quote !== 'string') || String(quote).trim() === '') return null;
   const price = Number(quote);
-  if (!Number.isFinite(price) || price <= 0 || price > 1000) return null;
+  if (!Number.isFinite(price) || price <= 0 || price > 1000000000) return null;
   // Reject far-future data, which could otherwise appear fresh indefinitely.
   if (epoch > Math.floor(Date.now() / 1000) + 30) return null;
   return {epoch, price};

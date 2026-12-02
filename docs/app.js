@@ -3,7 +3,9 @@
 // Public workflow metadata only. This site never requests or stores credentials.
 const repository = 'johnAzani/Trading-bot';
 const workflows = [
-  ['deriv-demo-strategy-check.yml', 'Readiness check'],
+  ['deriv-synthetic-readiness.yml', 'Volatility 100 readiness'],
+  ['deriv-synthetic-trade.yml', 'Volatility 100 demo trade'],
+  ['deriv-demo-strategy-check.yml', 'EUR/USD readiness check'],
   ['deriv-demo-trade.yml', 'Demo strategy cycle'],
   ['deriv-demo-reconcile.yml', 'Trade reconciliation'],
   ['deriv-demo-report.yml', 'Demo report'],

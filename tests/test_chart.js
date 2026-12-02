@@ -9,6 +9,8 @@ test('validates prices and timestamps including future data', () => {
   const now = Math.floor(Date.now() / 1000);
   assert.deepEqual(validPoint(now, '1.12345'), {epoch: now, price: 1.12345});
   for (const price of [null, true, '', 'NaN', -1, Infinity]) assert.equal(validPoint(now, price), null);
+  assert.deepEqual(validPoint(now, '2000'), {epoch: now, price: 2000});
+  assert.equal(validPoint(now, 1000000001), null);
   assert.equal(validPoint(now + 100, 1), null);
   assert.equal(validPoint('123', 1), null);
 });
@@ -47,9 +49,9 @@ test('connects read-only, plots history and ticks, reports stale and errors', ()
   ws.onmessage({data: JSON.stringify({req_id: 1, msg_type: 'history', history: {times: [now - 10, now - 5], prices: [1.1, 1.2]}})});
   assert.equal(nodes['chart-price'].textContent, '1.20000');
   assert.equal(nodes['chart-status'].textContent, 'Waiting for live tick');
-  ws.onmessage({data: JSON.stringify({msg_type: 'tick', tick: {symbol: 'frxEURUSD', epoch: now - 70, quote: 1.0}})});
+  ws.onmessage({data: JSON.stringify({msg_type: 'tick', tick: {symbol: 'R_100', epoch: now - 70, quote: 1.0}})});
   assert.equal(nodes['chart-status'].textContent, 'No recent ticks');
-  ws.onmessage({data: JSON.stringify({msg_type: 'tick', tick: {symbol: 'frxEURUSD', epoch: now, quote: 1.25}})});
+  ws.onmessage({data: JSON.stringify({msg_type: 'tick', tick: {symbol: 'R_100', epoch: now, quote: 1.25}})});
   assert.equal(nodes['chart-status'].textContent, 'Receiving ticks');
   assert.equal(nodes['chart-price'].textContent, '1.25000');
   assert.equal(nodes['chart-placeholder'].hidden, true);
@@ -77,7 +79,7 @@ test('requests candle replay separately using only public data', () => {
   assert.equal(socket.sent.length, 3);
   assert.equal(socket.sent[2].style, 'candles');
   assert.equal(socket.sent[2].granularity, 300);
-  assert.equal(socket.sent[2].ticks_history, 'frxEURUSD');
+  assert.equal(socket.sent[2].ticks_history, 'R_100');
   socket.onmessage({data: JSON.stringify({req_id: 3, msg_type: 'candles', candles: [{epoch: 300, close: 1}]})});
   assert.equal(received[0].close, 1);
   socket.onclose();

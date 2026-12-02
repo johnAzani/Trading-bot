@@ -167,3 +167,16 @@ test('price-action overlay toggle hides markers without changing analysis', () =
   assert.equal(nodes['price-levels'].children.length, 0);
   assert.match(nodes['price-action-status'].textContent, /Higher highs/);
 });
+
+test('dashboard replay accepts Volatility 100 prices over EUR/USD limit', () => {
+  const ids = ['strategy-chart','strategy-status','strategy-placeholder','strategy-latest','strategy-signal','strategy-candles','strategy-gaps','strategy-fast','strategy-slow','strategy-range','strategy-high','strategy-low','strategy-start','strategy-end','strategy-markers','signal-list','replay-summary','strategy-diagnostic','strategy-retry','chart-reconnect','price-action-status','price-action-high','price-action-low','price-action-toggle','price-levels','price-swings'];
+  const element = () => ({textContent:'', hidden:false, children:[], attrs:{}, setAttribute(k,v){this.attrs[k]=v;}, addEventListener(){}, append(...x){this.children.push(...x);}, replaceChildren(...x){this.children=x;}});
+  const nodes=Object.fromEntries(ids.map(id=>[id,element()]));nodes['price-action-toggle'].checked=true;
+  const window={};
+  vm.runInNewContext(fs.readFileSync('docs/strategy.js','utf8'),{document:{getElementById:id=>nodes[id],createElement:element,createElementNS:element},window,Date,Number,Math,BigInt});
+  const now=Math.floor(Date.now()/300000)*300;
+  window.strategyChart.handleCandles([...Array(20).fill(2000),2001].map((x,i)=>bar(now-(21-i)*300,x)));
+  assert.equal(nodes['strategy-status'].textContent,'Recent candles');
+  assert.match(nodes['strategy-latest'].textContent,/2001\.00000/);
+  assert.equal(nodes['strategy-markers'].children.length,1);
+});

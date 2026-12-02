@@ -22,3 +22,20 @@ test('ignores forex, unrelated records, malformed data and uses most recently up
  const a=issue(body,'open',1,'2025-01-01T00:00:00Z'), b=issue(body,'open',2,'2025-01-02T00:00:00Z');
  assert.equal(latest([a,b]).number,2); assert.equal(latest([]),null); assert.throws(()=>latest(null));
 });
+
+test('browser journal view links safely and clears stale info if fetch fails',async()=>{
+ const fs=require('node:fs'), vm=require('node:vm');
+ const el=()=>({hidden:false,textContent:'',disabled:false,addEventListener(name,fn){this[name]=fn;}});
+ const nodes=Object.fromEntries(['journal-refresh','journal-status','journal-entry'].map(k=>[k,el()]));
+ let fail=false, interval;
+ const fetch=async()=>{if(fail) throw Error('offline');return {ok:true,json:async()=>[issue({...body,status:'purchased'},'open',23)]}};
+ const ctx={document:{getElementById:k=>nodes[k]},fetch,Date,JSON,Number,Array,Error, setInterval(fn){interval=fn}};
+ vm.runInNewContext(fs.readFileSync('docs/journal-view.js','utf8'),ctx);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(nodes['journal-status'].textContent,/Purchased; journal still open/);
+ assert.equal(nodes['journal-entry'].href,'https://github.com/johnAzani/Trading-bot/issues/23');
+ assert.equal(nodes['journal-entry'].hidden,false);
+ fail=true;await interval();
+ assert.equal(nodes['journal-entry'].hidden,true);
+ assert.match(nodes['journal-status'].textContent,/do not assume there is no trade/);
+});
